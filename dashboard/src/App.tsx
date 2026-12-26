@@ -227,6 +227,21 @@ export default function App() {
   }, [token]);
 
   useEffect(() => {
+    if (!token) return;
+    const hasActive = scans.some((s) => s.status === "queued" || s.status === "running");
+    if (!hasActive) return;
+    const timer = setInterval(() => {
+      Promise.all([
+        apiFetch("/api/v1/scans").then(setScans),
+        apiFetch("/api/v1/dashboard/coverage").then(setCoverage),
+        apiFetch("/api/v1/dashboard/overview").then(setOverview),
+        apiFetch("/api/v1/findings").then(setFindings),
+      ]).catch(() => {});
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [token, scans]);
+
+  useEffect(() => {
     if (!token || !selectedScan) return;
     if (selectedScan.status !== "running" && selectedScan.status !== "queued") return;
     const timer = setInterval(() => {
