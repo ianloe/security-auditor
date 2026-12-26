@@ -10,7 +10,7 @@ def execute_prowler(job: dict, progress_cb: Callable[[str], None] | None = None)
     if provider not in {"aws", "azure", "gcp", "kubernetes"}:
         provider = "aws"
     with tempfile.TemporaryDirectory() as tmpdir:
-        run_cmd_streaming(
+        out = run_cmd_streaming(
             ["/home/prowler/.venv/bin/prowler", provider, "-M", "json-asff", "-o", tmpdir],
             progress_cb=progress_cb,
             timeout=900,
@@ -18,8 +18,10 @@ def execute_prowler(job: dict, progress_cb: Callable[[str], None] | None = None)
         for name in os.listdir(tmpdir):
             if name.endswith(".json"):
                 with open(os.path.join(tmpdir, name), encoding="utf-8") as fh:
-                    return name, fh.read() or "[]"
-    return "prowler.json", "[]"
+                    content = fh.read().strip()
+                    if content:
+                        return name, content
+        raise RuntimeError(f"Prowler produced no JSON report for '{provider}': {out[-400:]}")
 
 
 if __name__ == "__main__":
