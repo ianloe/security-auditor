@@ -2,7 +2,7 @@
 	local_certs
 }
 
-:443 {
+https://localhost, https://127.0.0.1 {
 	tls internal
 
 	header {
