@@ -28,11 +28,23 @@ https://localhost, https://127.0.0.1 {
 		reverse_proxy orchestrator:8000
 	}
 
-	handle_path /defectdojo/* {
-		reverse_proxy defectdojo-nginx:8080
+	handle /defectdojo* {
+		redir https://{host}:8443/ 302
 	}
 
 	handle {
 		reverse_proxy dashboard:80
 	}
+}
+
+https://localhost:8443, https://127.0.0.1:8443 {
+	tls internal
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+
+	reverse_proxy defectdojo-nginx:8080
 }

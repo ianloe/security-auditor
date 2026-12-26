@@ -477,7 +477,7 @@ export default function App() {
           <div>Signed in as <strong style={{ color: "var(--text)" }}>{me?.username || "..."}</strong></div>
           <div style={{ marginBottom: 10 }}>Role: <span style={{ color: "var(--gold)" }}>{me?.role}</span></div>
           <div style={{ display: "flex", gap: 8 }}>
-            <a href="/defectdojo/" target="_blank" rel="noreferrer" className="btn btn-secondary" style={{ textDecoration: "none", textAlign: "center", flex: 1 }}>
+            <a href={`https://${window.location.hostname}:8443/`} target="_blank" rel="noreferrer" className="btn btn-secondary" style={{ textDecoration: "none", textAlign: "center", flex: 1 }}>
               DefectDojo
             </a>
             <button className="btn btn-secondary" onClick={() => { localStorage.removeItem("auditor_token"); setToken(""); }}>
@@ -641,7 +641,7 @@ export default function App() {
                   </h3>
                   <div style={{ display: "flex", gap: 8 }}>
                     {selectedScan.defectdojo_test_id && (
-                      <a href={`/defectdojo/test/${selectedScan.defectdojo_test_id}`} target="_blank" rel="noreferrer" className="btn btn-gold" style={{ textDecoration: "none" }}>
+                      <a href={`https://${window.location.hostname}:8443/test/${selectedScan.defectdojo_test_id}`} target="_blank" rel="noreferrer" className="btn btn-gold" style={{ textDecoration: "none" }}>
                         Open in DefectDojo
                       </a>
                     )}
