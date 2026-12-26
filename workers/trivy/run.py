@@ -11,13 +11,16 @@ def execute_trivy(job: dict, progress_cb: Callable[[str], None] | None = None) -
     with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tmp:
         json_path = tmp.name
     try:
-        run_cmd_streaming(
+        out = run_cmd_streaming(
             ["trivy", mode, "--format", "json", "--output", json_path, target],
             progress_cb=progress_cb,
             timeout=600,
         )
         with open(json_path, encoding="utf-8") as fh:
-            return "trivy.json", fh.read() or ""
+            content = fh.read().strip()
+        if not content:
+            raise RuntimeError(f"Trivy produced no JSON report for '{target}': {out[-400:]}")
+        return "trivy.json", content
     finally:
         if os.path.exists(json_path):
             os.unlink(json_path)
