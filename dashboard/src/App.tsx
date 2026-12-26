@@ -226,6 +226,15 @@ export default function App() {
     refreshAll();
   }, [token]);
 
+  useEffect(() => {
+    if (!token || !selectedScan) return;
+    if (selectedScan.status !== "running" && selectedScan.status !== "queued") return;
+    const timer = setInterval(() => {
+      apiFetch(`/api/v1/scans/${selectedScan.id}`).then(setSelectedScan).catch(() => {});
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [token, selectedScan?.id, selectedScan?.status]);
+
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
     setToast(null);

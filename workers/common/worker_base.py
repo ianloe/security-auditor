@@ -1,3 +1,4 @@
+import inspect
 import ipaddress
 import json
 import logging
@@ -75,14 +76,25 @@ def run_worker_loop(scan_type: str, execute_fn: Callable[[dict], tuple[str, str]
         scan_id = job["scan_id"]
         headers = {"Authorization": f"Bearer {worker_token}"} if worker_token else {}
 
-        try:
-            verify_post_dns(job["target"], job["approved_cidr_or_ips"])
+        def report_progress(partial_text: str) -> None:
             try:
                 with httpx.Client(timeout=10.0) as client:
-                    client.post(f"{orch_url}/api/v1/scans/{scan_id}/ingest", headers=headers, json={"status": "running"})
+                    client.post(
+                        f"{orch_url}/api/v1/scans/{scan_id}/ingest",
+                        headers=headers,
+                        json={"status": "running", "report_content": partial_text},
+                    )
             except Exception:
                 pass
-            filename, report_content = execute_fn(job)
+
+        try:
+            verify_post_dns(job["target"], job["approved_cidr_or_ips"])
+            report_progress("")
+            sig = inspect.signature(execute_fn)
+            if len(sig.parameters) >= 2:
+                filename, report_content = execute_fn(job, report_progress)  # type: ignore[call-arg]
+            else:
+                filename, report_content = execute_fn(job)
             payload = {"status": "completed", "report_content": report_content, "filename": filename}
         except Exception as exc:
             logger.exception("Scan %s failed", scan_id)
@@ -101,3 +113,33 @@ def run_cmd(cmd: list[str], timeout: int = 300) -> str:
     if proc.returncode != 0 and not proc.stdout.strip():
         raise RuntimeError(f"Command {cmd[0]} failed ({proc.returncode}): {proc.stderr[:400]}")
     return proc.stdout
+
+
+def run_cmd_streaming(
+    cmd: list[str],
+    progress_cb: Callable[[str], None] | None = None,
+    timeout: int = 300,
+    interval_sec: float = 3.0,
+) -> str:
+    """Run a command and stream stdout lines periodically to progress_cb."""
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    lines: list[str] = []
+    start = time.monotonic()
+    last_flush = start
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        lines.append(line)
+        now = time.monotonic()
+        if now - start > timeout:
+            proc.kill()
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        if progress_cb and (now - last_flush >= interval_sec):
+            progress_cb("".join(lines))
+            last_flush = now
+    rc = proc.wait(timeout=max(1, int(timeout - (time.monotonic() - start))))
+    out = "".join(lines)
+    if progress_cb and out:
+        progress_cb(out)
+    if rc != 0 and not out.strip():
+        raise RuntimeError(f"Command {cmd[0]} failed ({rc})")
+    return out

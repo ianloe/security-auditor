@@ -172,7 +172,10 @@ async def ingest_scan_result(
     now = datetime.now(timezone.utc)
     if body.status == ScanStatus.RUNNING.value:
         scan.status = ScanStatus.RUNNING.value
-        scan.started_at = now
+        if scan.started_at is None:
+            scan.started_at = now
+        if body.report_content:
+            scan.report_output = redact_secrets(body.report_content)[:200000]
         await db.commit()
         await db.refresh(scan)
         return scan

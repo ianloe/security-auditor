@@ -1,9 +1,12 @@
 import ipaddress
+import os
+import tempfile
+from collections.abc import Callable
 
-from worker_base import extract_host, run_cmd, run_worker_loop
+from worker_base import extract_host, run_cmd_streaming, run_worker_loop
 
 
-def execute_nmap(job: dict) -> tuple[str, str]:
+def execute_nmap(job: dict, progress_cb: Callable[[str], None] | None = None) -> tuple[str, str]:
     host = extract_host(job["target"])
     is_cidr = False
     try:
@@ -12,14 +15,29 @@ def execute_nmap(job: dict) -> tuple[str, str]:
     except ValueError:
         pass
 
-    if is_cidr:
-        # Fast discovery + top 100 ports for subnets so /24 completes within seconds
-        cmd = ["nmap", "-sT", "--top-ports", "100", "-T4", "--min-rate", "100", "--max-rate", "300", "--max-retries", "2", "--host-timeout", "30s", "-oX", "-", host]
-    else:
-        cmd = ["nmap", "-sV", "-Pn", "--top-ports", "1000", "-T4", "--min-rate", "50", "--max-rate", "300", "--max-retries", "2", "--version-intensity", "2", "--host-timeout", "120s", "-oX", "-", host]
+    with tempfile.NamedTemporaryFile(suffix=".xml", delete=False) as tmp:
+        xml_path = tmp.name
 
-    xml_out = run_cmd(cmd, timeout=300)
-    return "nmap.xml", xml_out
+    try:
+        if is_cidr:
+            cmd = [
+                "nmap", "-v", "--stats-every", "5s",
+                "-sT", "--top-ports", "100", "-T4", "--min-rate", "100", "--max-rate", "300",
+                "--max-retries", "2", "--host-timeout", "30s", "-oX", xml_path, host,
+            ]
+        else:
+            cmd = [
+                "nmap", "-v", "--stats-every", "5s",
+                "-sV", "-Pn", "--top-ports", "1000", "-T4", "--min-rate", "50", "--max-rate", "300",
+                "--max-retries", "2", "--version-intensity", "2", "--host-timeout", "120s", "-oX", xml_path, host,
+            ]
+
+        run_cmd_streaming(cmd, progress_cb=progress_cb, timeout=300)
+        with open(xml_path, encoding="utf-8") as fh:
+            return "nmap.xml", fh.read()
+    finally:
+        if os.path.exists(xml_path):
+            os.unlink(xml_path)
 
 
 if __name__ == "__main__":
