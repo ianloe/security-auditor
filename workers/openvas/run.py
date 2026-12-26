@@ -34,6 +34,15 @@ def execute_openvas(job: dict, progress_cb: Callable[[str], None] | None = None)
     connection = UnixSocketConnection(path=sock_path)
     with Gmp(connection=connection, transform=EtreeCheckCommandTransform()) as gmp:
         gmp.authenticate(gvmd_user, gvmd_password)
+
+        cfgs = gmp.get_scan_configs().findall("config")
+        if not cfgs:
+            raise RuntimeError(
+                "Greenbone has no scan configs loaded yet (CONFIGS=[]). "
+                "Sync the Greenbone feed (data-objects & vulnerability-tests) into gvmd_data first."
+            )
+        config_id = next((c.get("id") for c in cfgs if c.findtext("name") == "Full and fast"), cfgs[0].get("id"))
+
         target_resp = gmp.create_target(
             name=f"audit-{job['scan_id'][:8]}",
             hosts=[host],
@@ -43,7 +52,7 @@ def execute_openvas(job: dict, progress_cb: Callable[[str], None] | None = None)
 
         task_resp = gmp.create_task(
             name=f"task-{job['scan_id'][:8]}",
-            config_id=FULL_AND_FAST_CONFIG_ID,
+            config_id=config_id,
             target_id=target_id,
             scanner_id=OPENVAS_SCANNER_ID,
         )
