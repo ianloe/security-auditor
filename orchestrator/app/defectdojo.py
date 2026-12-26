@@ -5,16 +5,16 @@ import httpx
 from app.config import settings
 
 DEFECTDOJO_PARSER_MAP: dict[str, str] = {
-    "nmap": "Nmap",
-    "nuclei": "Nuclei",
+    "nmap": "Nmap Scan",
+    "nuclei": "Nuclei Scan",
     "testssl": "Testssl Scan",
-    "zap": "Zed Attack Proxy",
-    "zap_active": "Zed Attack Proxy",
-    "lynis": "Lynis",
+    "zap": "ZAP Scan",
+    "zap_active": "ZAP Scan",
+    "lynis": "Lynis Scan",
     "trivy": "Trivy Scan",
     "semgrep": "Semgrep JSON Report",
     "betterleaks": "Generic Findings Import",
-    "osv": "OSV Scanner",
+    "osv": "OSV Scan",
     "openvas": "OpenVAS Parser",
     "prowler": "Prowler Scan",
 }

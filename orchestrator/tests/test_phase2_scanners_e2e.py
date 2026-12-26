@@ -20,13 +20,13 @@ from worker_base import WorkerScopeError, verify_post_dns  # noqa: E402
     [
         (
             "nmap",
-            "Nmap",
+            "Nmap Scan",
             '<?xml version="1.0"?><nmaprun scanner="nmap"><host><ports><port protocol="tcp" portid="3000"><state state="open"/></port></ports></host></nmaprun>',
             "nmap.xml",
         ),
         (
             "nuclei",
-            "Nuclei",
+            "Nuclei Scan",
             '{"template-id":"http-missing-security-headers","info":{"name":"Missing Security Headers","severity":"info"},"matched-at":"http://lab-juice-shop:3000"}\n',
             "nuclei.jsonl",
         ),

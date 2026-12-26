@@ -54,8 +54,8 @@ def test_betterleaks_to_generic_findings_converter_redacts_secrets():
 @pytest.mark.parametrize(
     ("scan_type", "expected_parser", "sample_report", "filename"),
     [
-        ("zap", "Zed Attack Proxy", '{"site":[{"alerts":[]}]}', "zap.json"),
-        ("lynis", "Lynis", "lynis_version=3.1.7\nwarning[]=SSH-7408|Weak SSH config\n", "lynis-report.dat"),
+        ("zap", "ZAP Scan", '{"site":[{"alerts":[]}]}', "zap.json"),
+        ("lynis", "Lynis Scan", "lynis_version=3.1.7\nwarning[]=SSH-7408|Weak SSH config\n", "lynis-report.dat"),
         ("trivy", "Trivy Scan", '{"Results":[]}', "trivy.json"),
         ("semgrep", "Semgrep JSON Report", '{"results":[]}', "semgrep.json"),
         (
@@ -64,7 +64,7 @@ def test_betterleaks_to_generic_findings_converter_redacts_secrets():
             '[{"RuleID":"github-pat","File":".env","StartLine":3,"Secret":"ghp_1234567890abcdef1234567890abcdef1234"}]',
             "betterleaks.json",
         ),
-        ("osv", "OSV Scanner", '{"results":[]}', "osv.json"),
+        ("osv", "OSV Scan", '{"results":[]}', "osv.json"),
     ],
 )
 async def test_phase3_remaining_core_scanners_ingest_and_redact(
