@@ -16,6 +16,7 @@ if [ ! -f .env ]; then
   sed -i.bak "s|CHANGEME_DD_AES_32_BYTES_KEY|$(rand_hex 16)|g" .env
   sed -i.bak "s|CHANGEME_ORCH_JWT_SECRET_64_CHARS|$(rand_hex 32)|g" .env
   sed -i.bak "s|CHANGEME_FERNET_BASE64_KEY|$(fernet_key)|g" .env
+  sed -i.bak "s|CHANGEME_WORKER_API_TOKEN|$(rand_hex 24)|g" .env
   sed -i.bak "s|CHANGEME_LITELLM_MASTER_KEY|sk-$(rand_hex 24)|g" .env
   rm -f .env.bak
 fi

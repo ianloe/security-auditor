@@ -170,6 +170,7 @@ services:
       AI_ENABLED: ${AI_ENABLED:-false}
       ORCH_ADMIN_USER: ${DD_ADMIN_USER:-admin}
       ORCH_ADMIN_PASSWORD: ${DD_ADMIN_PASSWORD}
+      WORKER_API_TOKEN: ${WORKER_API_TOKEN:-}
     networks:
       - backend
       - frontend
@@ -249,6 +250,7 @@ services:
     networks:
       - backend
       - lab_net
+      - scanner_egress
     security_opt:
       - no-new-privileges:true
 
@@ -271,6 +273,7 @@ services:
     networks:
       - backend
       - lab_net
+      - scanner_egress
     security_opt:
       - no-new-privileges:true
 
@@ -293,6 +296,7 @@ services:
     networks:
       - backend
       - lab_net
+      - scanner_egress
     security_opt:
       - no-new-privileges:true
 
@@ -312,7 +316,7 @@ services:
       ORCHESTRATOR_URL: http://orchestrator:8000
       WORKER_API_TOKEN: ${WORKER_API_TOKEN:-}
     cap_drop: [ALL]
-    networks: [backend, lab_net]
+    networks: [backend, lab_net, scanner_egress]
     security_opt: [no-new-privileges:true]
 
   worker-lynis:
@@ -330,7 +334,7 @@ services:
       ORCHESTRATOR_URL: http://orchestrator:8000
       WORKER_API_TOKEN: ${WORKER_API_TOKEN:-}
     cap_drop: [ALL]
-    networks: [backend, lab_net]
+    networks: [backend, lab_net, scanner_egress]
     security_opt: [no-new-privileges:true]
 
   worker-trivy:
@@ -414,7 +418,7 @@ services:
     cap_add: [NET_RAW, NET_ADMIN]
     volumes:
       - gvmd_socket:/run/ospd
-    networks: [backend, lab_net]
+    networks: [backend, lab_net, scanner_egress]
     security_opt: [no-new-privileges:true]
 
   gvmd:
@@ -447,7 +451,7 @@ services:
     volumes:
       - gvmd_socket:/run/gvmd:ro
     cap_drop: [ALL]
-    networks: [backend, lab_net]
+    networks: [backend, lab_net, scanner_egress]
     security_opt: [no-new-privileges:true]
 
   # Optional Profile: cloud (Prowler for AWS, Azure, GCP, Kubernetes)
@@ -489,6 +493,8 @@ networks:
   lab_net:
     driver: bridge
     internal: true
+  scanner_egress:
+    driver: bridge
 
 volumes:
   postgres_data:

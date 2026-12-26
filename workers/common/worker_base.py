@@ -77,6 +77,11 @@ def run_worker_loop(scan_type: str, execute_fn: Callable[[dict], tuple[str, str]
 
         try:
             verify_post_dns(job["target"], job["approved_cidr_or_ips"])
+            try:
+                with httpx.Client(timeout=10.0) as client:
+                    client.post(f"{orch_url}/api/v1/scans/{scan_id}/ingest", headers=headers, json={"status": "running"})
+            except Exception:
+                pass
             filename, report_content = execute_fn(job)
             payload = {"status": "completed", "report_content": report_content, "filename": filename}
         except Exception as exc:

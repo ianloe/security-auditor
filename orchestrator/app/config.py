@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     rate_limit_scans_per_min: int = 10
     orch_admin_user: str = "admin"
     orch_admin_password: str = ""
+    worker_api_token: str = ""
 
 
 settings = Settings()

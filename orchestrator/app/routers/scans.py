@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -132,11 +132,29 @@ async def create_scan(
     return scan
 
 
+async def _require_worker_or_auditor(
+    authorization: str | None = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> User | None:
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization.split(" ", 1)[1]
+        if settings.worker_api_token and token == settings.worker_api_token:
+            return None  # Authenticated internal worker
+    from app.deps import bearer_scheme, get_current_user
+    from fastapi.security import HTTPAuthorizationCredentials
+
+    creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials=authorization.split(" ", 1)[1]) if authorization and authorization.startswith("Bearer ") else None
+    user = await get_current_user(creds=creds, db=db)
+    if user.role not in (UserRole.ADMINISTRATOR.value, UserRole.AUDITOR.value):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
+    return user
+
+
 @router.post("/scans/{scan_id}/ingest", response_model=ScanOut)
 async def ingest_scan_result(
     scan_id: str,
     body: ScanIngestRequest,
-    actor: User = Depends(require_roles(UserRole.ADMINISTRATOR, UserRole.AUDITOR)),
+    actor: User | None = Depends(_require_worker_or_auditor),
     db: AsyncSession = Depends(get_db),
     dd_client: DefectDojoClient = Depends(get_defectdojo_client),
 ):
@@ -148,7 +166,17 @@ async def ingest_scan_result(
     asset_res = await db.execute(select(Asset).where(Asset.id == scan.asset_id))
     asset = asset_res.scalar_one()
 
+    actor_id = actor.id if actor else None
+    actor_role = actor.role if actor else "worker"
+
     now = datetime.now(timezone.utc)
+    if body.status == ScanStatus.RUNNING.value:
+        scan.status = ScanStatus.RUNNING.value
+        scan.started_at = now
+        await db.commit()
+        await db.refresh(scan)
+        return scan
+
     scan.finished_at = now
 
     if body.status in (ScanStatus.FAILED.value, ScanStatus.PARTIAL.value, ScanStatus.STOPPED.value):
@@ -157,8 +185,8 @@ async def ingest_scan_result(
         scan.error_message = body.error_message or f"Scan ended with status '{body.status}'"
         await record_audit(
             db,
-            actor_id=actor.id,
-            actor_role=actor.role,
+            actor_id=actor_id,
+            actor_role=actor_role,
             action="scan.failed",
             resource_type="scan_run",
             resource_id=scan.id,
@@ -193,8 +221,8 @@ async def ingest_scan_result(
         scan.error_message = str(exc)
         await record_audit(
             db,
-            actor_id=actor.id,
-            actor_role=actor.role,
+            actor_id=actor_id,
+            actor_role=actor_role,
             action="scan.ingest_failed",
             resource_type="scan_run",
             resource_id=scan.id,
@@ -226,8 +254,8 @@ async def ingest_scan_result(
                 finding.updated_at = now
                 await record_audit(
                     db,
-                    actor_id=actor.id,
-                    actor_role=actor.role,
+                    actor_id=actor_id,
+                    actor_role=actor_role,
                     action="finding.verified_closed",
                     resource_type="finding",
                     resource_id=finding.id,
@@ -244,8 +272,8 @@ async def ingest_scan_result(
                 finding.updated_at = now
                 await record_audit(
                     db,
-                    actor_id=actor.id,
-                    actor_role=actor.role,
+                    actor_id=actor_id,
+                    actor_role=actor_role,
                     action="finding.regression_reopened",
                     resource_type="finding",
                     resource_id=finding.id,
@@ -254,8 +282,8 @@ async def ingest_scan_result(
 
     await record_audit(
         db,
-        actor_id=actor.id,
-        actor_role=actor.role,
+        actor_id=actor_id,
+        actor_role=actor_role,
         action="scan.completed",
         resource_type="scan_run",
         resource_id=scan.id,
