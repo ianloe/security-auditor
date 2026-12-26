@@ -29,4 +29,7 @@ This file tracks all third-party container images, tools, and libraries used in 
 | Prowler (`cloud` profile) | `5.54.0` | `sha256:33862a34842c21148baf27eb8c011df5af1c2c905417548c386cf5d3a3d25256` | Apache-2.0 | None |
 | Greenbone ospd-openvas (`network-deep`) | `stable` | `sha256:31a85272abc77521c98451ce6834ed7d2f887e98ff1b26ff3fd94f00d000b169` | GPL-2.0 / GPL-2.0-or-later | **FLAG:** GPL-2.0 copyleft if modified and redistributed |
 | Greenbone gvmd (`network-deep`) | `stable` | `sha256:ff520f8bc31a2e27532f2be70d9a2eba1900dcdff922ff0a28b0c00b196078e3` | GPL-2.0-or-later | **FLAG:** GPL-2.0-or-later copyleft if modified and redistributed |
+| Greenbone pg-gvm (`network-deep`) | `stable` | `sha256:4f03fb67e8d2fbe142402b5bbf78bda8c89ae5e2b0fa88d6c0a4aa0f72891ad0` | GPL-2.0-or-later / PostgreSQL | **FLAG:** GPL-2.0-or-later copyleft if modified and redistributed |
+| Greenbone redis-server (`network-deep`) | `latest` | `sha256:6da6a7c7221aa3ab231961fd6ca001d552b6a2c7727ac6201c6d8a360baa963a` | GPL-2.0-or-later / BSD | None |
+| Greenbone vulnerability-tests (`network-deep`) | `latest` | `sha256:ef17ae0f3e619208ada5b7cd8eece47c606b7df245909dbbea63f358f93bd76f` | GPL-2.0-or-later | Greenbone Community NVT Feed |
 | PentAGI (`phase7-agent-vm`, separate VM) | `vxcontrol/pentagi` | Deployed on isolated disposable VM | MIT (+ Authorized-Use EULA) | Runs on separate VM with external firewall scope enforcement |

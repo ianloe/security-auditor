@@ -421,14 +421,37 @@ services:
     networks: [backend]
     security_opt: [no-new-privileges:true]
 
+  gvm-redis:
+    image: registry.community.greenbone.net/community/redis-server:latest@sha256:6da6a7c7221aa3ab231961fd6ca001d552b6a2c7727ac6201c6d8a360baa963a
+    profiles: ["network-deep"]
+    restart: unless-stopped
+    volumes:
+      - gvm_redis_socket:/run/redis
+    networks: [backend]
+    security_opt: [no-new-privileges:true]
+
+  vulnerability-tests:
+    image: registry.community.greenbone.net/community/vulnerability-tests:latest@sha256:ef17ae0f3e619208ada5b7cd8eece47c606b7df245909dbbea63f358f93bd76f
+    profiles: ["network-deep"]
+    volumes:
+      - vt_data:/mnt
+    security_opt: [no-new-privileges:true]
+
   ospd-openvas:
     image: registry.community.greenbone.net/community/ospd-openvas:stable@sha256:31a85272abc77521c98451ce6834ed7d2f887e98ff1b26ff3fd94f00d000b169
     profiles: ["network-deep"]
     restart: unless-stopped
+    depends_on:
+      gvm-redis:
+        condition: service_started
+      vulnerability-tests:
+        condition: service_completed_successfully
     cap_drop: [ALL]
     cap_add: [NET_RAW, NET_ADMIN, SETUID, SETGID, SETFCAP]
     volumes:
       - ospd_socket:/run/ospd
+      - gvm_redis_socket:/run/redis
+      - vt_data:/var/lib/openvas/plugins
     networks: [backend, lab_net, scanner_egress]
     security_opt: [no-new-privileges:true]
 
@@ -521,6 +544,8 @@ volumes:
   caddy_config:
   gvmd_socket:
   ospd_socket:
+  gvm_redis_socket:
+  vt_data:
   gvmd_data:
   pg_gvm_data:
   psql_socket:
