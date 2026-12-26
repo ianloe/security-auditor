@@ -26,7 +26,7 @@ def execute_lynis(job: dict, progress_cb: Callable[[str], None] | None = None) -
         progress_cb=progress_cb,
         timeout=300,
     )
-    return "lynis-report.dat", report
+    return "lynis-report.log", report
 
 
 if __name__ == "__main__":

@@ -55,7 +55,7 @@ def test_betterleaks_to_generic_findings_converter_redacts_secrets():
     ("scan_type", "expected_parser", "sample_report", "filename"),
     [
         ("zap", "ZAP Scan", '{"site":[{"alerts":[]}]}', "zap.json"),
-        ("lynis", "Lynis Scan", "lynis_version=3.1.7\nwarning[]=SSH-7408|Weak SSH config\n", "lynis-report.dat"),
+        ("lynis", "Lynis Scan", "lynis_version=3.1.7\nwarning[]=SSH-7408|Weak SSH config\n", "lynis-report.log"),
         ("trivy", "Trivy Scan", '{"Results":[]}', "trivy.json"),
         ("semgrep", "Semgrep JSON Report", '{"results":[]}', "semgrep.json"),
         (
