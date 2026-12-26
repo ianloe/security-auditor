@@ -472,7 +472,7 @@ services:
       ORCHESTRATOR_URL: http://orchestrator:8000
       WORKER_API_TOKEN: ${WORKER_API_TOKEN:-}
     cap_drop: [ALL]
-    networks: [backend]
+    networks: [backend, scanner_egress]
     security_opt: [no-new-privileges:true]
 
   # Deliberately vulnerable target for isolated automated testing only

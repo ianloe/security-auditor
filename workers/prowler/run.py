@@ -1,19 +1,24 @@
 import os
 import tempfile
+from collections.abc import Callable
 
-from worker_base import run_cmd, run_worker_loop
+from worker_base import run_cmd_streaming, run_worker_loop
 
 
-def execute_prowler(job: dict) -> tuple[str, str]:
-    provider = job["target"]  # e.g. aws, azure, gcp, kubernetes
+def execute_prowler(job: dict, progress_cb: Callable[[str], None] | None = None) -> tuple[str, str]:
+    provider = job["target"]  # aws, azure, gcp, kubernetes
     if provider not in {"aws", "azure", "gcp", "kubernetes"}:
         provider = "aws"
     with tempfile.TemporaryDirectory() as tmpdir:
-        run_cmd(["prowler", provider, "-M", "json-asff", "-o", tmpdir], timeout=900)
+        run_cmd_streaming(
+            ["prowler", provider, "-M", "json-asff", "-o", tmpdir],
+            progress_cb=progress_cb,
+            timeout=900,
+        )
         for name in os.listdir(tmpdir):
             if name.endswith(".json"):
                 with open(os.path.join(tmpdir, name), encoding="utf-8") as fh:
-                    return name, fh.read()
+                    return name, fh.read() or "[]"
     return "prowler.json", "[]"
 
 
