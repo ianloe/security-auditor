@@ -1,6 +1,41 @@
 import { useEffect, useState } from "react";
 
-type Tab = "overview" | "coverage" | "findings" | "reports" | "ai";
+type Tab = "overview" | "scans" | "coverage" | "findings" | "reports" | "ai";
+
+interface UserMe {
+  id: string;
+  username: string;
+  email: string;
+  role: string;
+}
+
+interface AssetRow {
+  id: string;
+  name: string;
+  target: string;
+  owner_id: string;
+  criticality: string;
+  fragile_mode: string;
+}
+
+interface ScopeRow {
+  id: string;
+  asset_id: string;
+  auth_reference: string;
+  allowed_scan_types: string[];
+  expires_at: string;
+  active: boolean;
+}
+
+interface ScanRow {
+  id: string;
+  asset_id: string;
+  scan_type: string;
+  status: string;
+  created_at: string;
+  findings_count: number | null;
+  error_message: string | null;
+}
 
 interface OverviewData {
   risk_status_plain_english: string;
@@ -41,12 +76,38 @@ interface FindingRow {
   is_regression: boolean;
 }
 
+interface AIProviderRow {
+  id: string;
+  name: string;
+  provider_type: string;
+  approved_data_class: string;
+  enabled: boolean;
+  admin_approved: boolean;
+  budget_usd: number;
+  spent_usd: number;
+}
+
+const ALL_SCANNERS = [
+  "nmap",
+  "nuclei",
+  "testssl",
+  "zap",
+  "zap_active",
+  "lynis",
+  "trivy",
+  "semgrep",
+  "betterleaks",
+  "osv",
+  "prowler",
+  "openvas",
+];
+
 const SEVERITY_BADGE: Record<string, { icon: string; label: string; bg: string; fg: string }> = {
-  critical: { icon: "[!!]", label: "CRITICAL", bg: "#fee2e2", fg: "#991b1b" },
-  high: { icon: "[!]", label: "HIGH", bg: "#ffedd5", fg: "#9a3412" },
-  medium: { icon: "[~]", label: "MEDIUM", bg: "#fef3c7", fg: "#92400e" },
-  low: { icon: "[-]", label: "LOW", bg: "#e0f2fe", fg: "#075985" },
-  info: { icon: "[i]", label: "INFO", bg: "#f1f5f9", fg: "#334155" },
+  critical: { icon: "[!!]", label: "CRITICAL", bg: "rgba(239,68,68,0.18)", fg: "#fca5a5" },
+  high: { icon: "[!]", label: "HIGH", bg: "rgba(249,115,22,0.18)", fg: "#fdba74" },
+  medium: { icon: "[~]", label: "MEDIUM", bg: "rgba(245,158,11,0.18)", fg: "#fcd34d" },
+  low: { icon: "[-]", label: "LOW", bg: "rgba(56,189,248,0.18)", fg: "#7dd3fc" },
+  info: { icon: "[i]", label: "INFO", bg: "rgba(148,163,184,0.18)", fg: "#cbd5e1" },
 };
 
 function SeverityPill({ severity }: { severity: string }) {
@@ -56,11 +117,12 @@ function SeverityPill({ severity }: { severity: string }) {
       style={{
         background: cfg.bg,
         color: cfg.fg,
-        padding: "2px 8px",
-        borderRadius: 4,
+        padding: "3px 8px",
+        borderRadius: 6,
         fontWeight: 700,
-        fontSize: 12,
+        fontSize: 11,
         border: `1px solid ${cfg.fg}`,
+        whiteSpace: "nowrap",
       }}
     >
       {cfg.icon} {cfg.label}
@@ -70,15 +132,42 @@ function SeverityPill({ severity }: { severity: string }) {
 
 export default function App() {
   const [token, setToken] = useState<string>(() => localStorage.getItem("auditor_token") || "");
+  const [me, setMe] = useState<UserMe | null>(null);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [mfaCode, setMfaCode] = useState("");
   const [tab, setTab] = useState<Tab>("overview");
+
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [coverage, setCoverage] = useState<CoverageRow[]>([]);
   const [findings, setFindings] = useState<FindingRow[]>([]);
+  const [assets, setAssets] = useState<AssetRow[]>([]);
+  const [scopes, setScopes] = useState<ScopeRow[]>([]);
+  const [scans, setScans] = useState<ScanRow[]>([]);
+  const [providers, setProviders] = useState<AIProviderRow[]>([]);
+
   const [selectedFinding, setSelectedFinding] = useState<FindingRow | null>(null);
-  const [statusMsg, setStatusMsg] = useState("");
+  const [sevFilter, setSevFilter] = useState("all");
+  const [toast, setToast] = useState<{ msg: string; isError?: boolean } | null>(null);
+
+  // Forms for Scans & Scope
+  const [assetName, setAssetName] = useState("");
+  const [assetTarget, setAssetTarget] = useState("");
+  const [assetCrit, setAssetCrit] = useState("medium");
+  const [assetFragile, setAssetFragile] = useState("normal");
+
+  const [scopeAssetId, setScopeAssetId] = useState("");
+  const [scopeAuthRef, setScopeAuthRef] = useState("CHG-2026-001");
+  const [scopeScanners, setScopeScanners] = useState<string[]>(["nmap", "nuclei", "testssl", "zap"]);
+  const [scopeDays, setScopeDays] = useState(30);
+
+  const [scanAssetId, setScanAssetId] = useState("");
+  const [scanType, setScanType] = useState("nmap");
+  const [scanIntrusive, setScanIntrusive] = useState(false);
+
+  // AI redaction preview
+  const [redactInput, setRedactInput] = useState("Host db01.internal.local (10.0.1.5) leaked AKIAIOSFODNN7EXAMPLE");
+  const [redactOutput, setRedactOutput] = useState("");
 
   async function apiFetch(path: string, opts: RequestInit = {}) {
     const res = await fetch(path, {
@@ -89,29 +178,61 @@ export default function App() {
         ...(opts.headers || {}),
       },
     });
-    if (!res.ok) throw new Error(await res.text());
+    if (!res.ok) {
+      let detail = await res.text();
+      try {
+        detail = JSON.parse(detail).detail || detail;
+      } catch {
+        /* keep raw */
+      }
+      throw new Error(detail);
+    }
     return res.json();
   }
 
-  useEffect(() => {
+  async function refreshAll() {
     if (!token) return;
-    Promise.all([
-      apiFetch("/api/v1/dashboard/overview").then(setOverview),
-      apiFetch("/api/v1/dashboard/coverage").then(setCoverage),
-      apiFetch("/api/v1/findings").then(setFindings),
-    ]).catch((err) => setStatusMsg(String(err)));
+    try {
+      const [u, ov, cov, fnd, ast, scp, scn] = await Promise.all([
+        apiFetch("/api/v1/auth/me"),
+        apiFetch("/api/v1/dashboard/overview"),
+        apiFetch("/api/v1/dashboard/coverage"),
+        apiFetch("/api/v1/findings"),
+        apiFetch("/api/v1/assets"),
+        apiFetch("/api/v1/scopes"),
+        apiFetch("/api/v1/scans"),
+      ]);
+      setMe(u);
+      setOverview(ov);
+      setCoverage(cov);
+      setFindings(fnd);
+      setAssets(ast);
+      setScopes(scp);
+      setScans(scn);
+      if (ast.length > 0 && !scopeAssetId) setScopeAssetId(ast[0].id);
+      if (ast.length > 0 && !scanAssetId) setScanAssetId(ast[0].id);
+      if (u.role === "administrator" || u.role === "auditor") {
+        apiFetch("/api/v1/ai/providers").then(setProviders).catch(() => {});
+      }
+    } catch (err) {
+      setToast({ msg: String(err), isError: true });
+    }
+  }
+
+  useEffect(() => {
+    refreshAll();
   }, [token]);
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
-    setStatusMsg("");
+    setToast(null);
     const res = await fetch("/api/v1/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username, password, mfa_code: mfaCode || null }),
     });
     if (!res.ok) {
-      setStatusMsg("Login failed");
+      setToast({ msg: "Invalid username, password, or MFA code", isError: true });
       return;
     }
     const data = await res.json();
@@ -119,163 +240,530 @@ export default function App() {
     setToken(data.access_token);
   }
 
+  async function handleCreateAsset(e: React.FormEvent) {
+    e.preventDefault();
+    if (!me) return;
+    try {
+      const created = await apiFetch("/api/v1/assets", {
+        method: "POST",
+        body: JSON.stringify({
+          name: assetName,
+          target: assetTarget,
+          owner_id: me.id,
+          criticality: assetCrit,
+          fragile_mode: assetFragile,
+        }),
+      });
+      setAssetName("");
+      setAssetTarget("");
+      setScopeAssetId(created.id);
+      setScanAssetId(created.id);
+      setToast({ msg: `Asset "${created.name}" registered.` });
+      await refreshAll();
+    } catch (err) {
+      setToast({ msg: String(err), isError: true });
+    }
+  }
+
+  async function handleCreateScope(e: React.FormEvent) {
+    e.preventDefault();
+    if (!me || !scopeAssetId) return;
+    try {
+      const expires = new Date(Date.now() + scopeDays * 86400 * 1000).toISOString();
+      await apiFetch("/api/v1/scopes", {
+        method: "POST",
+        body: JSON.stringify({
+          asset_id: scopeAssetId,
+          owner_id: me.id,
+          auth_reference: scopeAuthRef,
+          allowed_scan_types: scopeScanners,
+          expires_at: expires,
+        }),
+      });
+      setToast({ msg: `Scope approved (${scopeAuthRef}).` });
+      await refreshAll();
+    } catch (err) {
+      setToast({ msg: String(err), isError: true });
+    }
+  }
+
+  async function handleLaunchScan(e: React.FormEvent) {
+    e.preventDefault();
+    if (!scanAssetId) return;
+    try {
+      const scan = await apiFetch("/api/v1/scans", {
+        method: "POST",
+        body: JSON.stringify({
+          asset_id: scanAssetId,
+          scan_type: scanType,
+          intrusive_approved: scanIntrusive,
+        }),
+      });
+      setToast({ msg: `Scan queued (${scan.scan_type}, ID: ${scan.id.slice(0, 8)}).` });
+      await refreshAll();
+    } catch (err) {
+      setToast({ msg: String(err), isError: true });
+    }
+  }
+
+  async function handleGlobalStop() {
+    try {
+      const res = await apiFetch("/api/v1/system/stop", { method: "POST" });
+      setToast({ msg: `GLOBAL STOP activated (${res.stopped_scans} active scan(s) halted).`, isError: true });
+      await refreshAll();
+    } catch (err) {
+      setToast({ msg: String(err), isError: true });
+    }
+  }
+
+  async function handleResume() {
+    try {
+      await apiFetch("/api/v1/system/resume", { method: "POST" });
+      setToast({ msg: "System resumed — scans permitted." });
+    } catch (err) {
+      setToast({ msg: String(err), isError: true });
+    }
+  }
+
   async function triggerRetest(findingId: string) {
-    const scan = await apiFetch(`/api/v1/findings/${findingId}/retest`, { method: "POST" });
-    setStatusMsg(`Re-test queued (Scan ID: ${scan.id})`);
+    try {
+      const scan = await apiFetch(`/api/v1/findings/${findingId}/retest`, { method: "POST" });
+      setToast({ msg: `Re-test queued (Scan ID: ${scan.id.slice(0, 8)})` });
+      await refreshAll();
+    } catch (err) {
+      setToast({ msg: String(err), isError: true });
+    }
+  }
+
+  async function updateFindingStatus(findingId: string, status: string) {
+    try {
+      await apiFetch(`/api/v1/findings/${findingId}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      });
+      setToast({ msg: `Finding status updated to "${status}".` });
+      await refreshAll();
+    } catch (err) {
+      setToast({ msg: String(err), isError: true });
+    }
   }
 
   async function generatePdf(reportType: string) {
-    const rep = await apiFetch("/api/v1/reports/generate", {
-      method: "POST",
-      body: JSON.stringify({ report_type: reportType }),
-    });
-    setStatusMsg(`Generated ${reportType} A4 PDF (SHA-256: ${rep.sha256_hash.slice(0, 16)}...)`);
-    window.open(`/api/v1/reports/${rep.id}/download`, "_blank");
+    try {
+      const rep = await apiFetch("/api/v1/reports/generate", {
+        method: "POST",
+        body: JSON.stringify({ report_type: reportType }),
+      });
+      setToast({ msg: `Generated ${reportType} A4 PDF (SHA-256: ${rep.sha256_hash.slice(0, 16)}...)` });
+      const dl = await fetch(`/api/v1/reports/${rep.id}/download`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const blob = await dl.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `tactics-audit-${reportType}.pdf`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setToast({ msg: String(err), isError: true });
+    }
+  }
+
+  async function handleRedactPreview() {
+    try {
+      const res = await apiFetch("/api/v1/ai/redact-preview", {
+        method: "POST",
+        body: JSON.stringify({ text: redactInput }),
+      });
+      setRedactOutput(res.redacted_text);
+    } catch (err) {
+      setToast({ msg: String(err), isError: true });
+    }
+  }
+
+  function toggleScannerInScope(s: string) {
+    setScopeScanners((prev) => (prev.includes(s) ? prev.filter((x) => x !== s) : [...prev, s]));
   }
 
   if (!token) {
     return (
-      <div style={{ maxWidth: 380, margin: "80px auto", background: "#fff", padding: 24, borderRadius: 8, boxShadow: "0 1px 4px rgba(0,0,0,0.1)" }}>
-        <h1 style={{ marginTop: 0 }}>Internal Security Auditor</h1>
-        <form onSubmit={handleLogin} style={{ display: "grid", gap: 12 }}>
-          <input placeholder="Username" value={username} onChange={(e) => setUsername(e.target.value)} required />
-          <input type="password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-          <input placeholder="MFA Code (if enabled)" value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} />
-          <button type="submit">Sign In</button>
-          {statusMsg && <p style={{ color: "#991b1b" }}>{statusMsg}</p>}
-        </form>
+      <div className="login-wrap">
+        <div className="login-card">
+          <div style={{ textAlign: "center", marginBottom: 24 }}>
+            <img
+              src="/logo.jpg"
+              alt="Tactics Solutions Logo"
+              style={{ width: 96, height: 96, borderRadius: 16, border: "2px solid rgba(245,158,11,0.5)", marginBottom: 12 }}
+            />
+            <div className="brand-sub">Tactics Solutions</div>
+            <h1 style={{ fontSize: 20, margin: "6px 0 0" }}>Internal Security Auditor</h1>
+          </div>
+          <form onSubmit={handleLogin} style={{ display: "grid", gap: 12 }}>
+            <input placeholder="Username" value={username} onChange={(e) => setUsername(e.target.value)} required />
+            <input type="password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+            <input placeholder="MFA Code (optional)" value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} />
+            <button type="submit" className="btn" style={{ marginTop: 4 }}>Sign In</button>
+            {toast && <div className="toast error">{toast.msg}</div>}
+          </form>
+        </div>
       </div>
     );
   }
 
+  const visibleFindings = sevFilter === "all" ? findings : findings.filter((f) => f.severity.toLowerCase() === sevFilter);
+
   return (
-    <div style={{ maxWidth: 1120, margin: "0 auto", padding: 24 }}>
-      <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
-        <h1 style={{ margin: 0 }}>Internal Security Auditor</h1>
-        <button onClick={() => { localStorage.removeItem("auditor_token"); setToken(""); }}>Sign Out</button>
-      </header>
+    <div className="layout">
+      <aside className="sidebar">
+        <div className="brand">
+          <img src="/logo.jpg" alt="Tactics Solutions Logo" />
+          <div>
+            <div className="brand-sub">Tactics Solutions</div>
+            <div className="brand-title">Internal Security Auditor</div>
+          </div>
+        </div>
 
-      <nav style={{ display: "flex", gap: 8, marginBottom: 20 }}>
-        {(["overview", "coverage", "findings", "reports", "ai"] as Tab[]).map((t) => (
-          <button
-            key={t}
-            onClick={() => setTab(t)}
-            style={{ fontWeight: tab === t ? 700 : 400, padding: "8px 14px" }}
-          >
-            {t.toUpperCase()}
-          </button>
-        ))}
-      </nav>
+        <nav className="nav">
+          {(
+            [
+              ["overview", "Overview"],
+              ["scans", "Scans & Scope"],
+              ["coverage", "Asset Coverage"],
+              ["findings", "Findings & Fixes"],
+              ["reports", "A4 PDF Reports"],
+              ["ai", "AI Gateway & PentAGI"],
+            ] as Array<[Tab, string]>
+          ).map(([key, label]) => (
+            <button key={key} className={`nav-btn ${tab === key ? "active" : ""}`} onClick={() => setTab(key)}>
+              {label}
+            </button>
+          ))}
+        </nav>
 
-      {statusMsg && <div style={{ padding: 10, background: "#e0f2fe", marginBottom: 16 }}>{statusMsg}</div>}
+        <div style={{ borderTop: "1px solid var(--border)", paddingTop: 14, fontSize: 12, color: "var(--muted)" }}>
+          <div>Signed in as <strong style={{ color: "var(--text)" }}>{me?.username || "..."}</strong></div>
+          <div style={{ marginBottom: 10 }}>Role: <span style={{ color: "var(--gold)" }}>{me?.role}</span></div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <a href="/defectdojo/" target="_blank" rel="noreferrer" className="btn btn-secondary" style={{ textDecoration: "none", textAlign: "center", flex: 1 }}>
+              DefectDojo
+            </a>
+            <button className="btn btn-secondary" onClick={() => { localStorage.removeItem("auditor_token"); setToken(""); }}>
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </aside>
 
-      {tab === "overview" && overview && (
-        <section>
-          <div style={{ background: "#fff", padding: 16, borderRadius: 8, marginBottom: 16 }}>
-            <h2 style={{ marginTop: 0 }}>Overall Risk Posture</h2>
-            <p style={{ fontSize: 18, fontWeight: 600 }}>{overview.risk_status_plain_english}</p>
-            <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
-              {Object.entries(overview.open_by_severity).map(([sev, count]) => (
-                <div key={sev}><SeverityPill severity={sev} /> <strong>{count}</strong></div>
-              ))}
-              <div>Overdue: <strong>{overview.overdue_count}</strong></div>
-              <div>Unscanned Assets: <strong>{overview.unscanned_assets}</strong></div>
-              <div>MTTR: <strong>{overview.mttr_days} days</strong></div>
+      <main className="main">
+        <div className="topbar">
+          <div>
+            <h1 style={{ margin: 0, fontSize: 22 }}>Tactics Solutions Internal Security Auditor</h1>
+            <div style={{ color: "var(--muted)", fontSize: 13 }}>
+              Self-hosted, scope-enforced vulnerability orchestration &amp; verification
             </div>
           </div>
+          <div style={{ display: "flex", gap: 10 }}>
+            <button className="btn btn-secondary" onClick={refreshAll}>Refresh</button>
+            <button className="btn btn-gold" onClick={() => setTab("scans")}>+ Start Scan</button>
+            <button className="btn btn-danger" onClick={handleGlobalStop}>GLOBAL STOP</button>
+          </div>
+        </div>
 
-          <h3>Top 10 Priority Actions</h3>
-          <table width="100%" cellPadding={8} style={{ background: "#fff", borderCollapse: "collapse" }}>
-            <thead>
-              <tr style={{ background: "#1e293b", color: "#fff", textAlign: "left" }}>
-                <th>Title</th><th>Severity</th><th>Status</th><th>Score</th><th>Why Ranked Here</th>
-              </tr>
-            </thead>
-            <tbody>
-              {overview.top_10_actions.map((a) => (
-                <tr key={a.id} style={{ borderBottom: "1px solid #e2e8f0" }}>
-                  <td>{a.title}</td>
-                  <td><SeverityPill severity={a.severity} /></td>
-                  <td>{a.status}</td>
-                  <td>{a.priority_score}</td>
-                  <td style={{ fontSize: 12 }}>{a.priority_explanation}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-      )}
+        {toast && <div className={`toast ${toast.isError ? "error" : ""}`}>{toast.msg}</div>}
 
-      {tab === "coverage" && (
-        <section>
-          <h2>Asset Scan Coverage</h2>
-          <table width="100%" cellPadding={8} style={{ background: "#fff", borderCollapse: "collapse" }}>
-            <thead>
-              <tr style={{ background: "#1e293b", color: "#fff", textAlign: "left" }}>
-                <th>Asset</th><th>Target</th><th>Fragile Mode</th><th>Coverage State</th><th>Last Scan</th>
-              </tr>
-            </thead>
-            <tbody>
-              {coverage.map((c) => (
-                <tr key={c.asset_id} style={{ borderBottom: "1px solid #e2e8f0" }}>
-                  <td>{c.name}</td><td>{c.target}</td><td>{c.fragile_mode}</td>
-                  <td><strong>{c.coverage_state}</strong></td>
-                  <td>{c.last_scanned_at || "Never"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-      )}
-
-      {tab === "findings" && (
-        <section>
-          <h2>Findings</h2>
-          {selectedFinding && (
-            <div style={{ background: "#fff", padding: 16, borderRadius: 8, marginBottom: 16, border: "1px solid #cbd5e1" }}>
-              <h3>{selectedFinding.title} <SeverityPill severity={selectedFinding.severity} /></h3>
-              <p><strong>Why it matters:</strong> {selectedFinding.priority_explanation}</p>
-              <p><strong>Evidence:</strong> <code>{selectedFinding.evidence || "N/A"}</code></p>
-              <button onClick={() => triggerRetest(selectedFinding.id)}>Re-test</button>{" "}
-              <button onClick={() => setSelectedFinding(null)}>Close</button>
+        {tab === "overview" && overview && (
+          <section>
+            <div className="card" style={{ borderLeft: "4px solid var(--gold)" }}>
+              <div className="kpi-label">Executive Risk Posture</div>
+              <div style={{ fontSize: 18, fontWeight: 600, marginTop: 6 }}>{overview.risk_status_plain_english}</div>
+              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 14 }}>
+                {Object.entries(overview.open_by_severity).map(([sev, count]) => (
+                  <div key={sev} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <SeverityPill severity={sev} /> <strong>{count}</strong>
+                  </div>
+                ))}
+              </div>
             </div>
-          )}
-          <table width="100%" cellPadding={8} style={{ background: "#fff", borderCollapse: "collapse" }}>
-            <thead>
-              <tr style={{ background: "#1e293b", color: "#fff", textAlign: "left" }}>
-                <th>Title</th><th>Tool</th><th>Severity</th><th>Status</th><th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {findings.map((f) => (
-                <tr key={f.id} style={{ borderBottom: "1px solid #e2e8f0" }}>
-                  <td><button onClick={() => setSelectedFinding(f)} style={{ background: "none", border: "none", color: "#0369a1", cursor: "pointer" }}>{f.title}</button></td>
-                  <td>{f.scan_type}</td>
-                  <td><SeverityPill severity={f.severity} /></td>
-                  <td>{f.status}{f.is_regression ? " (REGRESSION)" : ""}</td>
-                  <td><button onClick={() => triggerRetest(f.id)}>Re-test</button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-      )}
 
-      {tab === "reports" && (
-        <section style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-          <button onClick={() => generatePdf("executive")}>Download Executive Summary (A4 PDF)</button>
-          <button onClick={() => generatePdf("technical")}>Download Technical Report (A4 PDF)</button>
-          <button onClick={() => generatePdf("system_owner")}>Download System Owner Report (A4 PDF)</button>
-          <button onClick={() => generatePdf("fix_progress")}>Download Fix Progress Report (A4 PDF)</button>
-        </section>
-      )}
+            <div className="grid-4">
+              <div className="card">
+                <div className="kpi-label">Open Findings</div>
+                <div className="kpi-val">{Object.values(overview.open_by_severity).reduce((a, b) => a + b, 0)}</div>
+              </div>
+              <div className="card">
+                <div className="kpi-label">Overdue Items</div>
+                <div className="kpi-val" style={{ color: overview.overdue_count > 0 ? "#fca5a5" : "var(--success)" }}>
+                  {overview.overdue_count}
+                </div>
+              </div>
+              <div className="card">
+                <div className="kpi-label">Unscanned Assets</div>
+                <div className="kpi-val" style={{ color: overview.unscanned_assets > 0 ? "var(--gold)" : "var(--success)" }}>
+                  {overview.unscanned_assets}
+                </div>
+              </div>
+              <div className="card">
+                <div className="kpi-label">Mean Time to Remediate</div>
+                <div className="kpi-val">{overview.mttr_days}d</div>
+              </div>
+            </div>
 
-      {tab === "ai" && (
-        <section style={{ background: "#fff", padding: 16, borderRadius: 8 }}>
-          <h2>Multi-Model AI Gateway Administration</h2>
-          <p>Managed via <code>/api/v1/ai/providers</code>, <code>/api/v1/ai/routes/*</code>, and <code>/api/v1/ai/usage</code>. External providers remain disabled until explicit administrator approval.</p>
-        </section>
-      )}
+            <div className="card">
+              <h3 style={{ marginTop: 0 }}>Top 10 Priority Actions</h3>
+              <table>
+                <thead>
+                  <tr><th>Title</th><th>Severity</th><th>Status</th><th>Score</th><th>Why Ranked Here</th></tr>
+                </thead>
+                <tbody>
+                  {overview.top_10_actions.length === 0 ? (
+                    <tr><td colSpan={5} style={{ color: "var(--muted)" }}>No open findings yet. Register an asset, approve scope, and launch a scan.</td></tr>
+                  ) : (
+                    overview.top_10_actions.map((a) => (
+                      <tr key={a.id}>
+                        <td>{a.title}</td>
+                        <td><SeverityPill severity={a.severity} /></td>
+                        <td>{a.status}</td>
+                        <td><strong>{a.priority_score}</strong></td>
+                        <td style={{ color: "var(--muted)", fontSize: 12 }}>{a.priority_explanation}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {tab === "scans" && (
+          <section>
+            <div className="grid-2">
+              <form className="card" onSubmit={handleCreateAsset} style={{ display: "grid", gap: 10 }}>
+                <h3 style={{ margin: 0 }}>1. Register Asset</h3>
+                <input placeholder="Asset Name (e.g. Internal Web Portal)" value={assetName} onChange={(e) => setAssetName(e.target.value)} required />
+                <input placeholder="Target (IP, CIDR, hostname, or URL)" value={assetTarget} onChange={(e) => setAssetTarget(e.target.value)} required />
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  <select value={assetCrit} onChange={(e) => setAssetCrit(e.target.value)}>
+                    <option value="critical">Criticality: Critical</option>
+                    <option value="high">Criticality: High</option>
+                    <option value="medium">Criticality: Medium</option>
+                    <option value="low">Criticality: Low</option>
+                  </select>
+                  <select value={assetFragile} onChange={(e) => setAssetFragile(e.target.value)}>
+                    <option value="normal">Normal System</option>
+                    <option value="discovery_only">Fragile: Discovery Only</option>
+                    <option value="excluded">Fragile: Excluded</option>
+                  </select>
+                </div>
+                <button type="submit" className="btn">Register Asset</button>
+              </form>
+
+              <form className="card" onSubmit={handleCreateScope} style={{ display: "grid", gap: 10 }}>
+                <h3 style={{ margin: 0 }}>2. Approve Scope</h3>
+                <select value={scopeAssetId} onChange={(e) => setScopeAssetId(e.target.value)} required>
+                  <option value="">-- Select Asset --</option>
+                  {assets.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.target})</option>)}
+                </select>
+                <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 10 }}>
+                  <input placeholder="Authorisation Ref (e.g. CHG-1001)" value={scopeAuthRef} onChange={(e) => setScopeAuthRef(e.target.value)} required />
+                  <input type="number" min={1} max={365} value={scopeDays} onChange={(e) => setScopeDays(Number(e.target.value))} title="Valid Days" />
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, fontSize: 12 }}>
+                  {ALL_SCANNERS.map((s) => (
+                    <label key={s} style={{ display: "flex", alignItems: "center", gap: 4, cursor: "pointer" }}>
+                      <input type="checkbox" style={{ width: "auto" }} checked={scopeScanners.includes(s)} onChange={() => toggleScannerInScope(s)} />
+                      {s}
+                    </label>
+                  ))}
+                </div>
+                <button type="submit" className="btn">Approve Scope</button>
+              </form>
+            </div>
+
+            <form className="card" onSubmit={handleLaunchScan} style={{ display: "grid", gap: 12 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+                <h3 style={{ margin: 0 }}>3. Start Security Scan</h3>
+                <button type="button" className="btn btn-secondary" onClick={handleResume}>Resume System (Clear Global Stop)</button>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr auto auto", gap: 12, alignItems: "center" }}>
+                <select value={scanAssetId} onChange={(e) => setScanAssetId(e.target.value)} required>
+                  <option value="">-- Select Approved Asset --</option>
+                  {assets.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.target})</option>)}
+                </select>
+                <select value={scanType} onChange={(e) => setScanType(e.target.value)}>
+                  {ALL_SCANNERS.map((s) => <option key={s} value={s}>{s}</option>)}
+                </select>
+                <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, whiteSpace: "nowrap" }}>
+                  <input type="checkbox" style={{ width: "auto" }} checked={scanIntrusive} onChange={(e) => setScanIntrusive(e.target.checked)} />
+                  Intrusive Approved
+                </label>
+                <button type="submit" className="btn btn-gold">Launch Scan</button>
+              </div>
+            </form>
+
+            <div className="card">
+              <h3 style={{ marginTop: 0 }}>Scan Runs ({scans.length}) &amp; Active Scopes ({scopes.filter((s) => s.active).length})</h3>
+              <table>
+                <thead>
+                  <tr><th>Scan ID</th><th>Scanner</th><th>Status</th><th>Findings</th><th>Created</th><th>Error</th></tr>
+                </thead>
+                <tbody>
+                  {scans.length === 0 ? (
+                    <tr><td colSpan={6} style={{ color: "var(--muted)" }}>No scan runs yet.</td></tr>
+                  ) : (
+                    scans.map((s) => (
+                      <tr key={s.id}>
+                        <td><code>{s.id.slice(0, 8)}</code></td>
+                        <td><strong>{s.scan_type}</strong></td>
+                        <td>{s.status}</td>
+                        <td>{s.findings_count ?? "-"}</td>
+                        <td>{new Date(s.created_at).toLocaleString()}</td>
+                        <td style={{ color: "#fca5a5" }}>{s.error_message || "-"}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {tab === "coverage" && (
+          <section className="card">
+            <h2 style={{ marginTop: 0 }}>Asset Scan Coverage</h2>
+            <p style={{ color: "var(--muted)", fontSize: 13 }}>Unscanned or failed assets are never shown as healthy.</p>
+            <table>
+              <thead>
+                <tr><th>Asset</th><th>Target</th><th>Fragile Mode</th><th>Coverage State</th><th>Last Scan Status</th><th>Last Scanned</th></tr>
+              </thead>
+              <tbody>
+                {coverage.map((c) => (
+                  <tr key={c.asset_id}>
+                    <td><strong>{c.name}</strong></td>
+                    <td><code>{c.target}</code></td>
+                    <td>{c.fragile_mode}</td>
+                    <td><strong style={{ color: c.coverage_state === "scanned" ? "var(--success)" : "var(--gold)" }}>{c.coverage_state}</strong></td>
+                    <td>{c.last_scan_status || "none"}</td>
+                    <td>{c.last_scanned_at ? new Date(c.last_scanned_at).toLocaleString() : "Never"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        )}
+
+        {tab === "findings" && (
+          <section>
+            {selectedFinding && (
+              <div className="card" style={{ borderColor: "var(--accent)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <h3 style={{ margin: 0 }}>{selectedFinding.title} <SeverityPill severity={selectedFinding.severity} /></h3>
+                  <button className="btn btn-secondary" onClick={() => setSelectedFinding(null)}>Close</button>
+                </div>
+                <p><strong>Why it matters (Priority {selectedFinding.priority_score}):</strong> {selectedFinding.priority_explanation}</p>
+                <p><strong>Redacted Evidence:</strong> <code>{selectedFinding.evidence || "N/A"}</code></p>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button className="btn btn-gold" onClick={() => triggerRetest(selectedFinding.id)}>Re-test Finding</button>
+                  <button className="btn btn-secondary" onClick={() => updateFindingStatus(selectedFinding.id, "in_progress")}>Mark In Progress</button>
+                  <button className="btn btn-secondary" onClick={() => updateFindingStatus(selectedFinding.id, "fixed_awaiting_verification")}>Mark Fixed (Awaiting Verification)</button>
+                </div>
+              </div>
+            )}
+
+            <div className="card">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+                <h2 style={{ margin: 0 }}>Findings ({visibleFindings.length})</h2>
+                <select style={{ width: 180 }} value={sevFilter} onChange={(e) => setSevFilter(e.target.value)}>
+                  <option value="all">All Severities</option>
+                  <option value="critical">Critical</option>
+                  <option value="high">High</option>
+                  <option value="medium">Medium</option>
+                  <option value="low">Low</option>
+                </select>
+              </div>
+              <table>
+                <thead>
+                  <tr><th>Title</th><th>Tool</th><th>Severity</th><th>Status</th><th>Priority</th><th>Action</th></tr>
+                </thead>
+                <tbody>
+                  {visibleFindings.map((f) => (
+                    <tr key={f.id}>
+                      <td>
+                        <button onClick={() => setSelectedFinding(f)} style={{ background: "none", border: "none", color: "var(--accent)", cursor: "pointer", padding: 0, textAlign: "left" }}>
+                          {f.title}
+                        </button>
+                      </td>
+                      <td>{f.scan_type}</td>
+                      <td><SeverityPill severity={f.severity} /></td>
+                      <td>{f.status}{f.is_regression ? " (REGRESSION)" : ""}</td>
+                      <td>{f.priority_score}</td>
+                      <td><button className="btn btn-secondary" onClick={() => triggerRetest(f.id)}>Re-test</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {tab === "reports" && (
+          <section className="grid-2">
+            {[
+              ["executive", "Executive Summary (2–3 pages)", "Posture, trend, key risks, and decisions needed."],
+              ["technical", "Technical Report", "Detailed findings with redacted evidence and remediation steps."],
+              ["system_owner", "System Owner Report", "Scoped to one owner's open and overdue items."],
+              ["fix_progress", "Fix Progress Report", "Closed, reopened, overdue, and risk-accepted items."],
+            ].map(([type, title, desc]) => (
+              <div key={type} className="card">
+                <h3 style={{ marginTop: 0 }}>{title}</h3>
+                <p style={{ color: "var(--muted)", fontSize: 13 }}>{desc}</p>
+                <button className="btn" onClick={() => generatePdf(type)}>Generate &amp; Download A4 PDF</button>
+              </div>
+            ))}
+          </section>
+        )}
+
+        {tab === "ai" && (
+          <section>
+            <div className="card">
+              <h3 style={{ marginTop: 0 }}>Multi-Model AI Gateway (LiteLLM Proxy — Internal Only)</h3>
+              <p style={{ color: "var(--muted)", fontSize: 13 }}>
+                External providers remain disabled until administrator approval. Secrets, PII, IPs, and internal hostnames are redacted before external calls.
+              </p>
+              <table>
+                <thead>
+                  <tr><th>Provider</th><th>Type</th><th>Data Class</th><th>Approved</th><th>Enabled</th><th>Spend / Budget (USD)</th></tr>
+                </thead>
+                <tbody>
+                  {providers.length === 0 ? (
+                    <tr><td colSpan={6} style={{ color: "var(--muted)" }}>No AI providers configured yet (use <code>/api/v1/ai/providers</code>).</td></tr>
+                  ) : (
+                    providers.map((p) => (
+                      <tr key={p.id}>
+                        <td><strong>{p.name}</strong></td>
+                        <td>{p.provider_type}</td>
+                        <td>{p.approved_data_class}</td>
+                        <td>{p.admin_approved ? "Yes" : "No"}</td>
+                        <td>{p.enabled ? "Yes" : "No"}</td>
+                        <td>${p.spent_usd.toFixed(2)} / ${p.budget_usd.toFixed(2)}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="card">
+              <h3 style={{ marginTop: 0 }}>External AI Redaction Preview</h3>
+              <div style={{ display: "grid", gap: 10 }}>
+                <textarea rows={2} value={redactInput} onChange={(e) => setRedactInput(e.target.value)} />
+                <div><button className="btn" onClick={handleRedactPreview}>Preview Redaction</button></div>
+                {redactOutput && <div className="toast"><strong>Redacted:</strong> <code>{redactOutput}</code></div>}
+              </div>
+            </div>
+          </section>
+        )}
+      </main>
     </div>
   );
 }

@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     ai_enabled: bool = False
     litellm_url: str = "http://litellm:4000"
     rate_limit_scans_per_min: int = 10
+    orch_admin_user: str = "admin"
+    orch_admin_password: str = ""
 
 
 settings = Settings()

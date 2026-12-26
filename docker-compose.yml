@@ -168,6 +168,8 @@ services:
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       AI_ENABLED: ${AI_ENABLED:-false}
+      ORCH_ADMIN_USER: ${DD_ADMIN_USER:-admin}
+      ORCH_ADMIN_PASSWORD: ${DD_ADMIN_PASSWORD}
     networks:
       - backend
       - frontend
