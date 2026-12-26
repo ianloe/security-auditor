@@ -7,7 +7,7 @@ WORKDIR /app
 COPY common/worker_base.py ./worker_base.py
 COPY prowler/run.py ./run.py
 
-RUN (id -u scanner >/dev/null 2>&1 || useradd --create-home --uid 10001 scanner) && chown -R 10001:10001 /app
-USER 10001
+RUN chown -R prowler:prowler /app
+USER prowler
 ENTRYPOINT []
 CMD ["python3", "run.py"]

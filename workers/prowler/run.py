@@ -11,7 +11,7 @@ def execute_prowler(job: dict, progress_cb: Callable[[str], None] | None = None)
         provider = "aws"
     with tempfile.TemporaryDirectory() as tmpdir:
         run_cmd_streaming(
-            ["prowler", provider, "-M", "json-asff", "-o", tmpdir],
+            ["/home/prowler/.venv/bin/prowler", provider, "-M", "json-asff", "-o", tmpdir],
             progress_cb=progress_cb,
             timeout=900,
         )
