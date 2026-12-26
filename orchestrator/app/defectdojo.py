@@ -1,4 +1,5 @@
 import re
+import xml.etree.ElementTree as ET
 
 import httpx
 
@@ -25,6 +26,18 @@ def _to_plain_text(raw: str) -> str:
     cleaned = re.sub(r"(?is)<(style|script)[^>]*>.*?</\1>", " ", raw)
     cleaned = re.sub(r"<[^>]+>", " ", cleaned)
     return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _normalize_nmap_xml(report_bytes: bytes) -> bytes:
+    """Ensure every <host> has a <hostnames/> child so DefectDojo's Nmap parser never crashes on None."""
+    try:
+        root = ET.fromstring(report_bytes)
+        for host in root.findall("host"):
+            if host.find("hostnames") is None:
+                ET.SubElement(host, "hostnames")
+        return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    except ET.ParseError:
+        return report_bytes
 
 
 class DefectDojoError(Exception):
@@ -70,7 +83,8 @@ class DefectDojoClient:
             "active": "true",
             "verified": "false",
         }
-        files = {"file": (filename, report_bytes, "application/octet-stream")}
+        payload_bytes = _normalize_nmap_xml(report_bytes) if scan_type == "nmap" else report_bytes
+        files = {"file": (filename, payload_bytes, "application/octet-stream")}
 
         try:
             async with httpx.AsyncClient(transport=self.transport, timeout=60.0) as client:
