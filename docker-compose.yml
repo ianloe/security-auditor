@@ -428,7 +428,7 @@ services:
     cap_drop: [ALL]
     cap_add: [NET_RAW, NET_ADMIN, SETUID, SETGID, SETFCAP]
     volumes:
-      - gvmd_socket:/run/ospd
+      - ospd_socket:/run/ospd
     networks: [backend, lab_net, scanner_egress]
     security_opt: [no-new-privileges:true]
 
@@ -442,6 +442,7 @@ services:
       PASSWORD: ${GVMD_PASSWORD:-admin}
     volumes:
       - gvmd_socket:/run/gvmd
+      - ospd_socket:/run/ospd
       - gvmd_data:/var/lib/gvm
       - pg_gvm_data:/var/lib/postgresql
       - psql_socket:/var/run/postgresql
@@ -519,6 +520,7 @@ volumes:
   caddy_data:
   caddy_config:
   gvmd_socket:
+  ospd_socket:
   gvmd_data:
   pg_gvm_data:
   psql_socket:
