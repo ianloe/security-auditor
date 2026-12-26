@@ -433,6 +433,8 @@ services:
   vulnerability-tests:
     image: registry.community.greenbone.net/community/vulnerability-tests:latest@sha256:ef17ae0f3e619208ada5b7cd8eece47c606b7df245909dbbea63f358f93bd76f
     profiles: ["network-deep"]
+    environment:
+      STORAGE_PATH: /var/lib/openvas/26.0/vt-data/nasl
     volumes:
       - vt_data:/mnt
     security_opt: [no-new-privileges:true]
