@@ -416,7 +416,7 @@ services:
     profiles: ["network-deep"]
     restart: unless-stopped
     cap_drop: [ALL]
-    cap_add: [NET_RAW, NET_ADMIN]
+    cap_add: [NET_RAW, NET_ADMIN, SETUID, SETGID, SETFCAP]
     volumes:
       - gvmd_socket:/run/ospd
     networks: [backend, lab_net, scanner_egress]
