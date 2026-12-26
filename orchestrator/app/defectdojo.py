@@ -63,13 +63,16 @@ class DefectDojoClient:
         }
         files = {"file": (filename, report_bytes, "application/octet-stream")}
 
-        async with httpx.AsyncClient(transport=self.transport, timeout=60.0) as client:
-            resp = await client.post(
-                f"{self.base_url}/api/v2/reimport-scan/",
-                headers=headers,
-                data=data,
-                files=files,
-            )
+        try:
+            async with httpx.AsyncClient(transport=self.transport, timeout=60.0) as client:
+                resp = await client.post(
+                    f"{self.base_url}/api/v2/reimport-scan/",
+                    headers=headers,
+                    data=data,
+                    files=files,
+                )
+        except httpx.HTTPError as exc:
+            raise DefectDojoError(f"DefectDojo connection error: {exc}") from exc
         if resp.status_code not in (200, 201):
             raise DefectDojoError(f"DefectDojo reimport failed ({resp.status_code}): {resp.text[:500]}")
         return resp.json()
