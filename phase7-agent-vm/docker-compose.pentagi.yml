@@ -1,0 +1,53 @@
+# Phase 7: Separate Disposable VM Compose Stack for PentAGI
+# Deploy ONLY on an isolated disposable VM — NEVER on the main auditor host.
+# Has zero access to the main stack's PostgreSQL, Redis, or credential store.
+
+services:
+  ollama:
+    image: ollama/ollama:0.5.7
+    restart: unless-stopped
+    volumes:
+      - ollama_models:/root/.ollama
+    networks:
+      - pentagi_internal
+
+  pentagi-postgres:
+    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pentagi
+      POSTGRES_PASSWORD: ${PENTAGI_DB_PASSWORD}
+      POSTGRES_DB: pentagi
+    volumes:
+      - pentagi_db:/var/lib/postgresql/data
+    networks:
+      - pentagi_internal
+
+  pentagi:
+    image: vxcontrol/pentagi:latest
+    restart: unless-stopped
+    depends_on:
+      - pentagi-postgres
+      - ollama
+    environment:
+      DATABASE_URL: postgres://pentagi:${PENTAGI_DB_PASSWORD}@pentagi-postgres:5432/pentagi?sslmode=disable
+      # Default to locally hosted Ollama model; external APIs require explicit admin approval
+      LLM_SERVER_URL: http://ollama:11434/v1
+      LLM_SERVER_MODEL: ${LOCAL_LLM_MODEL:-qwen2.5:14b}
+    volumes:
+      # Sandbox container creation isolated strictly to this disposable VM
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - pentagi_internal
+      - pentagi_egress
+
+networks:
+  pentagi_internal:
+    driver: bridge
+    internal: true
+  pentagi_egress:
+    driver: bridge
+
+volumes:
+  ollama_models:
+  pentagi_db:

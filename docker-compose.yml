@@ -1,0 +1,486 @@
+services:
+  postgres:
+    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD}
+      DD_DB_USER: defectdojo
+      DD_DB_PASSWORD: ${DD_DB_PASSWORD}
+      ORCH_DB_USER: orchestrator
+      ORCH_DB_PASSWORD: ${ORCH_DB_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    security_opt:
+      - no-new-privileges:true
+
+  redis:
+    image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    restart: unless-stopped
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a ${REDIS_PASSWORD} ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    security_opt:
+      - no-new-privileges:true
+
+  defectdojo-initializer:
+    image: defectdojo/defectdojo-django:3.6.100@sha256:e3e3efa4eae23a0d6208a4df87ef8666265360c3e3f6bd7fb7a50e8c293ea266
+    entrypoint: ["/entrypoint-initializer.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DD_DATABASE_URL: postgresql://defectdojo:${DD_DB_PASSWORD}@postgres:5432/defectdojo
+      DD_ADMIN_USER: ${DD_ADMIN_USER:-admin}
+      DD_ADMIN_PASSWORD: ${DD_ADMIN_PASSWORD}
+      DD_ADMIN_MAIL: ${DD_ADMIN_MAIL:-admin@internal.local}
+      DD_SECRET_KEY: ${DD_SECRET_KEY}
+      DD_CREDENTIAL_AES_256_KEY: ${DD_CREDENTIAL_AES_256_KEY}
+      DD_INITIALIZE: "true"
+    networks:
+      - backend
+    security_opt:
+      - no-new-privileges:true
+
+  defectdojo-uwsgi:
+    image: defectdojo/defectdojo-django:3.6.100@sha256:e3e3efa4eae23a0d6208a4df87ef8666265360c3e3f6bd7fb7a50e8c293ea266
+    restart: unless-stopped
+    entrypoint: ["/entrypoint-uwsgi.sh"]
+    depends_on:
+      defectdojo-initializer:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    environment:
+      DD_DATABASE_URL: postgresql://defectdojo:${DD_DB_PASSWORD}@postgres:5432/defectdojo
+      DD_CELERY_BROKER_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      DD_SECRET_KEY: ${DD_SECRET_KEY}
+      DD_CREDENTIAL_AES_256_KEY: ${DD_CREDENTIAL_AES_256_KEY}
+      DD_ALLOWED_HOSTS: ${DD_ALLOWED_HOSTS:-*}
+      DD_SESSION_COOKIE_SECURE: "True"
+      DD_CSRF_COOKIE_SECURE: "True"
+    volumes:
+      - defectdojo_media:/app/media
+    networks:
+      - backend
+    security_opt:
+      - no-new-privileges:true
+
+  defectdojo-celeryworker:
+    image: defectdojo/defectdojo-django:3.6.100@sha256:e3e3efa4eae23a0d6208a4df87ef8666265360c3e3f6bd7fb7a50e8c293ea266
+    restart: unless-stopped
+    entrypoint: ["/entrypoint-celery-worker.sh"]
+    depends_on:
+      defectdojo-initializer:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    environment:
+      DD_DATABASE_URL: postgresql://defectdojo:${DD_DB_PASSWORD}@postgres:5432/defectdojo
+      DD_CELERY_BROKER_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      DD_SECRET_KEY: ${DD_SECRET_KEY}
+      DD_CREDENTIAL_AES_256_KEY: ${DD_CREDENTIAL_AES_256_KEY}
+    volumes:
+      - defectdojo_media:/app/media
+    networks:
+      - backend
+    security_opt:
+      - no-new-privileges:true
+
+  defectdojo-celerybeat:
+    image: defectdojo/defectdojo-django:3.6.100@sha256:e3e3efa4eae23a0d6208a4df87ef8666265360c3e3f6bd7fb7a50e8c293ea266
+    restart: unless-stopped
+    entrypoint: ["/entrypoint-celery-beat.sh"]
+    depends_on:
+      defectdojo-initializer:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    environment:
+      DD_DATABASE_URL: postgresql://defectdojo:${DD_DB_PASSWORD}@postgres:5432/defectdojo
+      DD_CELERY_BROKER_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      DD_SECRET_KEY: ${DD_SECRET_KEY}
+      DD_CREDENTIAL_AES_256_KEY: ${DD_CREDENTIAL_AES_256_KEY}
+    networks:
+      - backend
+    security_opt:
+      - no-new-privileges:true
+
+  defectdojo-nginx:
+    image: defectdojo/defectdojo-nginx:3.6.100@sha256:19fbc300b6c0e4af044435f8c7ac679c50fd44e1099cb49bf6377528204438ae
+    restart: unless-stopped
+    depends_on:
+      - defectdojo-uwsgi
+    environment:
+      NGINX_METRICS_ENABLED: "false"
+    volumes:
+      - defectdojo_media:/usr/share/nginx/html/media:ro
+    networks:
+      - backend
+      - frontend
+    security_opt:
+      - no-new-privileges:true
+
+  orchestrator:
+    build:
+      context: ./orchestrator
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+asyncpg://orchestrator:${ORCH_DB_PASSWORD}@postgres:5432/orchestrator
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      JWT_SECRET: ${ORCH_JWT_SECRET}
+      CREDENTIAL_ENCRYPTION_KEY: ${ORCH_CREDENTIAL_ENCRYPTION_KEY}
+      DEFECTDOJO_URL: http://defectdojo-nginx:8080
+      DEFECTDOJO_API_TOKEN: ${DD_API_TOKEN:-}
+      OIDC_ENABLED: ${OIDC_ENABLED:-false}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      AI_ENABLED: ${AI_ENABLED:-false}
+    networks:
+      - backend
+      - frontend
+      - lab_net
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    security_opt:
+      - no-new-privileges:true
+
+  litellm:
+    image: ghcr.io/berriai/litellm:lts@sha256:131a01b2ca3ae85d279c5d99b5e97de4aceaee3167d15de8fd344baef80d3556
+    restart: unless-stopped
+    command: ["--port", "4000", "--host", "0.0.0.0"]
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-}
+    networks:
+      - backend
+    security_opt:
+      - no-new-privileges:true
+
+  dashboard:
+    build:
+      context: ./dashboard
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - orchestrator
+    networks:
+      - frontend
+    security_opt:
+      - no-new-privileges:true
+
+  proxy:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    depends_on:
+      - orchestrator
+      - defectdojo-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - frontend
+    security_opt:
+      - no-new-privileges:true
+
+  # Scanner Workers (Phase 2) — No Docker socket, no privileged containers
+  worker-nmap:
+    build:
+      context: ./workers
+      dockerfile: nmap/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+      orchestrator:
+        condition: service_healthy
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      ORCHESTRATOR_URL: http://orchestrator:8000
+      WORKER_API_TOKEN: ${WORKER_API_TOKEN:-}
+    # NET_RAW and NET_ADMIN required solely for Nmap raw-socket port/service discovery
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    networks:
+      - backend
+      - lab_net
+    security_opt:
+      - no-new-privileges:true
+
+  worker-nuclei:
+    build:
+      context: ./workers
+      dockerfile: nuclei/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+      orchestrator:
+        condition: service_healthy
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      ORCHESTRATOR_URL: http://orchestrator:8000
+      WORKER_API_TOKEN: ${WORKER_API_TOKEN:-}
+    cap_drop:
+      - ALL
+    networks:
+      - backend
+      - lab_net
+    security_opt:
+      - no-new-privileges:true
+
+  worker-testssl:
+    build:
+      context: ./workers
+      dockerfile: testssl/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+      orchestrator:
+        condition: service_healthy
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      ORCHESTRATOR_URL: http://orchestrator:8000
+      WORKER_API_TOKEN: ${WORKER_API_TOKEN:-}
+    cap_drop:
+      - ALL
+    networks:
+      - backend
+      - lab_net
+    security_opt:
+      - no-new-privileges:true
+
+  # Scanner Workers (Phase 3) — No Docker socket, no privileged containers
+  worker-zap:
+    build:
+      context: ./workers
+      dockerfile: zap/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+      orchestrator:
+        condition: service_healthy
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      ORCHESTRATOR_URL: http://orchestrator:8000
+      WORKER_API_TOKEN: ${WORKER_API_TOKEN:-}
+    cap_drop: [ALL]
+    networks: [backend, lab_net]
+    security_opt: [no-new-privileges:true]
+
+  worker-lynis:
+    build:
+      context: ./workers
+      dockerfile: lynis/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+      orchestrator:
+        condition: service_healthy
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      ORCHESTRATOR_URL: http://orchestrator:8000
+      WORKER_API_TOKEN: ${WORKER_API_TOKEN:-}
+    cap_drop: [ALL]
+    networks: [backend, lab_net]
+    security_opt: [no-new-privileges:true]
+
+  worker-trivy:
+    build:
+      context: ./workers
+      dockerfile: trivy/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+      orchestrator:
+        condition: service_healthy
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      ORCHESTRATOR_URL: http://orchestrator:8000
+      WORKER_API_TOKEN: ${WORKER_API_TOKEN:-}
+    cap_drop: [ALL]
+    networks: [backend]
+    security_opt: [no-new-privileges:true]
+
+  worker-semgrep:
+    build:
+      context: ./workers
+      dockerfile: semgrep/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+      orchestrator:
+        condition: service_healthy
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      ORCHESTRATOR_URL: http://orchestrator:8000
+      WORKER_API_TOKEN: ${WORKER_API_TOKEN:-}
+    cap_drop: [ALL]
+    networks: [backend]
+    security_opt: [no-new-privileges:true]
+
+  worker-betterleaks:
+    build:
+      context: ./workers
+      dockerfile: betterleaks/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+      orchestrator:
+        condition: service_healthy
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      ORCHESTRATOR_URL: http://orchestrator:8000
+      WORKER_API_TOKEN: ${WORKER_API_TOKEN:-}
+    cap_drop: [ALL]
+    networks: [backend]
+    security_opt: [no-new-privileges:true]
+
+  worker-osv:
+    build:
+      context: ./workers
+      dockerfile: osv/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+      orchestrator:
+        condition: service_healthy
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      ORCHESTRATOR_URL: http://orchestrator:8000
+      WORKER_API_TOKEN: ${WORKER_API_TOKEN:-}
+    cap_drop: [ALL]
+    networks: [backend]
+    security_opt: [no-new-privileges:true]
+
+  # Optional Profile: network-deep (Greenbone Community Edition / OpenVAS)
+  ospd-openvas:
+    image: registry.community.greenbone.net/community/ospd-openvas:stable@sha256:31a85272abc77521c98451ce6834ed7d2f887e98ff1b26ff3fd94f00d000b169
+    profiles: ["network-deep"]
+    restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [NET_RAW, NET_ADMIN]
+    volumes:
+      - gvmd_socket:/run/ospd
+    networks: [backend, lab_net]
+    security_opt: [no-new-privileges:true]
+
+  gvmd:
+    image: registry.community.greenbone.net/community/gvmd:stable@sha256:ff520f8bc31a2e27532f2be70d9a2eba1900dcdff922ff0a28b0c00b196078e3
+    profiles: ["network-deep"]
+    restart: unless-stopped
+    depends_on: [ospd-openvas]
+    volumes:
+      - gvmd_socket:/run/gvmd
+      - gvmd_data:/var/lib/gvm
+    networks: [backend]
+    security_opt: [no-new-privileges:true]
+
+  worker-openvas:
+    build:
+      context: ./workers
+      dockerfile: openvas/Dockerfile
+    profiles: ["network-deep"]
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+      gvmd:
+        condition: service_started
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      ORCHESTRATOR_URL: http://orchestrator:8000
+      WORKER_API_TOKEN: ${WORKER_API_TOKEN:-}
+      GVMD_SOCKET: /run/gvmd/gvmd.sock
+    volumes:
+      - gvmd_socket:/run/gvmd:ro
+    cap_drop: [ALL]
+    networks: [backend, lab_net]
+    security_opt: [no-new-privileges:true]
+
+  # Optional Profile: cloud (Prowler for AWS, Azure, GCP, Kubernetes)
+  worker-prowler:
+    build:
+      context: ./workers
+      dockerfile: prowler/Dockerfile
+    profiles: ["cloud"]
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+      orchestrator:
+        condition: service_healthy
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      ORCHESTRATOR_URL: http://orchestrator:8000
+      WORKER_API_TOKEN: ${WORKER_API_TOKEN:-}
+    cap_drop: [ALL]
+    networks: [backend]
+    security_opt: [no-new-privileges:true]
+
+  # Deliberately vulnerable target for isolated automated testing only
+  lab-juice-shop:
+    image: bkimminich/juice-shop:latest@sha256:c8288fd89be5f223479806211603c3de10c62fc650bba101772f2aef5abeef0d
+    profiles: ["lab"]
+    restart: unless-stopped
+    networks:
+      - lab_net
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  frontend:
+    driver: bridge
+  backend:
+    driver: bridge
+    internal: true
+  lab_net:
+    driver: bridge
+    internal: true
+
+volumes:
+  postgres_data:
+  redis_data:
+  defectdojo_media:
+  caddy_data:
+  caddy_config:
+  gvmd_socket:
+  gvmd_data:

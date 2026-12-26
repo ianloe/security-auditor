@@ -1,0 +1,38 @@
+{
+	local_certs
+}
+
+:443 {
+	tls internal
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+
+	handle /api/* {
+		reverse_proxy orchestrator:8000
+	}
+
+	handle /health {
+		reverse_proxy orchestrator:8000
+	}
+
+	handle /docs* {
+		reverse_proxy orchestrator:8000
+	}
+
+	handle /openapi.json {
+		reverse_proxy orchestrator:8000
+	}
+
+	handle_path /defectdojo/* {
+		reverse_proxy defectdojo-nginx:8080
+	}
+
+	handle {
+		reverse_proxy dashboard:80
+	}
+}
