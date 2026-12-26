@@ -89,20 +89,78 @@ interface AIProviderRow {
   spent_usd: number;
 }
 
-const ALL_SCANNERS = [
-  "nmap",
-  "nuclei",
-  "testssl",
-  "zap",
-  "zap_active",
-  "lynis",
-  "trivy",
-  "semgrep",
-  "betterleaks",
-  "osv",
-  "prowler",
-  "openvas",
-];
+interface ScannerMeta {
+  title: string;
+  category: string;
+  layman: string;
+  intrusive?: boolean;
+}
+
+const SCANNER_CATALOG: Record<string, ScannerMeta> = {
+  nmap: {
+    title: "Open Ports & Network Services",
+    category: "Network",
+    layman: "Finds which network doors (ports) are open on a server or device and identifies what software is listening on them.",
+  },
+  nuclei: {
+    title: "Known Vulnerabilities & Misconfigurations",
+    category: "Web & Network",
+    layman: "Tests websites, APIs, and servers against thousands of known security flaws, exposed admin panels, and common misconfigurations.",
+  },
+  testssl: {
+    title: "HTTPS & Encryption Certificates",
+    category: "Encryption",
+    layman: "Checks whether website encryption (TLS/SSL) is properly configured, using strong ciphers and valid, non-expired certificates.",
+  },
+  zap: {
+    title: "Web App Passive Check (Safe)",
+    category: "Web App",
+    layman: "Safely inspects web pages and API responses for missing security headers, cookie issues, and obvious leaks without sending attack payloads.",
+  },
+  zap_active: {
+    title: "Web App Active Attack Test",
+    category: "Web App",
+    layman: "Actively probes web forms and APIs for serious flaws like SQL injection and cross-site scripting (XSS). Requires intrusive approval.",
+    intrusive: true,
+  },
+  lynis: {
+    title: "Linux Server Hardening (SSH)",
+    category: "Host & OS",
+    layman: "Logs into a Linux server over SSH and audits OS settings, user permissions, firewall rules, and patch levels against security benchmarks.",
+  },
+  trivy: {
+    title: "Containers, Filesystems & IaC",
+    category: "Supply Chain",
+    layman: "Scans container images, folders, and infrastructure-as-code files for known vulnerable software packages and insecure configurations.",
+  },
+  semgrep: {
+    title: "Source Code Security Review",
+    category: "Code",
+    layman: "Reads application source code to catch insecure coding patterns, injection risks, and logic bugs before deployment.",
+  },
+  betterleaks: {
+    title: "Exposed Passwords & API Keys",
+    category: "Secrets",
+    layman: "Hunts through repositories and files for accidentally committed passwords, tokens, private keys, and credentials.",
+  },
+  osv: {
+    title: "Open-Source Dependency Vulnerabilities",
+    category: "Supply Chain",
+    layman: "Checks third-party libraries and package lockfiles against the Open Source Vulnerabilities database for known CVEs.",
+  },
+  prowler: {
+    title: "Cloud & Kubernetes Security",
+    category: "Cloud",
+    layman: "Audits AWS, Azure, GCP, or Kubernetes accounts against CIS security benchmarks and cloud misconfiguration best practices.",
+  },
+  openvas: {
+    title: "Deep Network Vulnerability Scan",
+    category: "Network",
+    layman: "Runs a comprehensive Greenbone OpenVAS assessment across network services, OS patches, and protocols for known CVEs.",
+  },
+};
+
+const ALL_SCANNERS = Object.keys(SCANNER_CATALOG);
 
 const SEVERITY_BADGE: Record<string, { icon: string; label: string; bg: string; fg: string }> = {
   critical: { icon: "[!!]", label: "CRITICAL", bg: "rgba(239,68,68,0.18)", fg: "#fca5a5" },
@@ -615,13 +673,19 @@ export default function App() {
                   <input placeholder="Authorisation Ref (e.g. CHG-1001)" value={scopeAuthRef} onChange={(e) => setScopeAuthRef(e.target.value)} required />
                   <input type="number" min={1} max={365} value={scopeDays} onChange={(e) => setScopeDays(Number(e.target.value))} title="Valid Days" />
                 </div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, fontSize: 12 }}>
-                  {ALL_SCANNERS.map((s) => (
-                    <label key={s} style={{ display: "flex", alignItems: "center", gap: 4, cursor: "pointer" }}>
-                      <input type="checkbox" style={{ width: "auto" }} checked={scopeScanners.includes(s)} onChange={() => toggleScannerInScope(s)} />
-                      {s}
-                    </label>
-                  ))}
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 6, fontSize: 12 }}>
+                  {ALL_SCANNERS.map((s) => {
+                    const meta = SCANNER_CATALOG[s];
+                    return (
+                      <label key={s} title={meta.layman} style={{ display: "flex", alignItems: "flex-start", gap: 6, cursor: "pointer", padding: "4px 6px", borderRadius: 6, background: scopeScanners.includes(s) ? "rgba(56,189,248,0.08)" : "transparent" }}>
+                        <input type="checkbox" style={{ width: "auto", marginTop: 2 }} checked={scopeScanners.includes(s)} onChange={() => toggleScannerInScope(s)} />
+                        <span>
+                          <strong>{meta.title}</strong>{" "}
+                          <span style={{ color: "var(--muted)" }}>({s})</span>
+                        </span>
+                      </label>
+                    );
+                  })}
                 </div>
                 <button type="submit" className="btn">Approve Scope</button>
               </form>
@@ -632,13 +696,15 @@ export default function App() {
                 <h3 style={{ margin: 0 }}>3. Start Security Scan</h3>
                 <button type="button" className="btn btn-secondary" onClick={handleResume}>Resume System (Clear Global Stop)</button>
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr auto auto", gap: 12, alignItems: "center" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "2fr 1.5fr auto auto", gap: 12, alignItems: "center" }}>
                 <select value={scanAssetId} onChange={(e) => setScanAssetId(e.target.value)} required>
                   <option value="">-- Select Approved Asset --</option>
                   {assets.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.target})</option>)}
                 </select>
                 <select value={scanType} onChange={(e) => setScanType(e.target.value)}>
-                  {ALL_SCANNERS.map((s) => <option key={s} value={s}>{s}</option>)}
+                  {ALL_SCANNERS.map((s) => (
+                    <option key={s} value={s}>{SCANNER_CATALOG[s].title} ({s})</option>
+                  ))}
                 </select>
                 <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, whiteSpace: "nowrap" }}>
                   <input type="checkbox" style={{ width: "auto" }} checked={scanIntrusive} onChange={(e) => setScanIntrusive(e.target.checked)} />
@@ -646,7 +712,45 @@ export default function App() {
                 </label>
                 <button type="submit" className="btn btn-gold">Launch Scan</button>
               </div>
+              {SCANNER_CATALOG[scanType] && (
+                <div style={{ padding: "10px 12px", borderRadius: 8, background: "var(--bg)", border: "1px solid var(--border)", fontSize: 13, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                  <div>
+                    <strong style={{ color: "var(--accent)" }}>What this test checks:</strong>{" "}
+                    <span>{SCANNER_CATALOG[scanType].layman}</span>
+                  </div>
+                  <span style={{ fontSize: 11, padding: "2px 8px", borderRadius: 999, background: SCANNER_CATALOG[scanType].intrusive ? "rgba(239,68,68,0.18)" : "rgba(16,185,129,0.16)", color: SCANNER_CATALOG[scanType].intrusive ? "#fca5a5" : "#6ee7b7", whiteSpace: "nowrap" }}>
+                    {SCANNER_CATALOG[scanType].intrusive ? "Intrusive (requires approval)" : "Non-intrusive"}
+                  </span>
+                </div>
+              )}
             </form>
+
+            <div className="card">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
+                <h3 style={{ margin: 0 }}>What Each Security Test Checks (Plain-English Guide)</h3>
+                <span style={{ fontSize: 12, color: "var(--muted)" }}>{ALL_SCANNERS.length} available tests</span>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: 12 }}>
+                {ALL_SCANNERS.map((s) => {
+                  const meta = SCANNER_CATALOG[s];
+                  return (
+                    <div key={s} style={{ padding: 12, borderRadius: 8, background: "var(--bg)", border: "1px solid var(--border)", display: "grid", gap: 6 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                        <strong style={{ fontSize: 13 }}>{meta.title}</strong>
+                        <span style={{ fontSize: 11, color: "var(--gold)", fontWeight: 600 }}>{meta.category}</span>
+                      </div>
+                      <p style={{ margin: 0, fontSize: 12, color: "var(--muted)", lineHeight: 1.45 }}>{meta.layman}</p>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11, marginTop: 2 }}>
+                        <code>{s}</code>
+                        <span style={{ color: meta.intrusive ? "#fca5a5" : "#6ee7b7" }}>
+                          {meta.intrusive ? "Intrusive" : "Safe / Passive"}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
 
             {selectedScan && (
               <div className="card" style={{ borderColor: "var(--accent)" }}>
@@ -688,7 +792,10 @@ export default function App() {
                     scans.map((s) => (
                       <tr key={s.id}>
                         <td><code>{s.id.slice(0, 8)}</code></td>
-                        <td><strong>{s.scan_type}</strong></td>
+                        <td>
+                          <strong>{SCANNER_CATALOG[s.scan_type]?.title || s.scan_type}</strong>
+                          <div style={{ fontSize: 11, color: "var(--muted)" }}><code>{s.scan_type}</code></div>
+                        </td>
                         <td>{s.status}</td>
                         <td>{s.findings_count ?? "-"}</td>
                         <td>{new Date(s.created_at).toLocaleString()}</td>
