@@ -1,3 +1,5 @@
+import re
+
 import httpx
 
 from app.config import settings
@@ -16,6 +18,13 @@ DEFECTDOJO_PARSER_MAP: dict[str, str] = {
     "openvas": "OpenVAS Parser",
     "prowler": "Prowler Scan",
 }
+
+
+def _to_plain_text(raw: str) -> str:
+    # Remove <style>/<script> blocks and HTML tags, then collapse whitespace
+    cleaned = re.sub(r"(?is)<(style|script)[^>]*>.*?</\1>", " ", raw)
+    cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
 
 
 class DefectDojoError(Exception):
@@ -74,5 +83,6 @@ class DefectDojoClient:
         except httpx.HTTPError as exc:
             raise DefectDojoError(f"DefectDojo connection error: {exc}") from exc
         if resp.status_code not in (200, 201):
-            raise DefectDojoError(f"DefectDojo reimport failed ({resp.status_code}): {resp.text[:500]}")
+            detail = _to_plain_text(resp.text)[:400]
+            raise DefectDojoError(f"DefectDojo reimport failed ({resp.status_code}): {detail}")
         return resp.json()
