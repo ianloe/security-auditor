@@ -199,7 +199,7 @@ async def ingest_scan_result(
         await db.refresh(scan)
         return scan
 
-    if body.status != ScanStatus.COMPLETED.value or not body.report_content:
+    if body.status != ScanStatus.COMPLETED.value or body.report_content is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Completed scan ingest requires report_content",
@@ -211,30 +211,32 @@ async def ingest_scan_result(
     else:
         report_text = redact_secrets(report_text)
 
-    scan.report_output = report_text[:200000]  # Store redacted scan output for UI viewing
-
-    try:
-        dd_resp = await dd_client.reimport_scan(
-            scan_type=scan.scan_type,
-            product_name=asset.name,
-            engagement_name=f"Automated-{scan.scan_type}",
-            report_bytes=report_text.encode("utf-8"),
-            filename=body.filename,
-        )
-    except DefectDojoError as exc:
-        scan.status = ScanStatus.FAILED.value
-        scan.error_message = str(exc)
-        await record_audit(
-            db,
-            actor_id=actor_id,
-            actor_role=actor_role,
-            action="scan.ingest_failed",
-            resource_type="scan_run",
-            resource_id=scan.id,
-            details={"error": str(exc)},
-        )
-        await db.commit()
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    if report_text.strip() and report_text.strip() != "{}":
+        scan.report_output = report_text[:200000]  # Store redacted scan output for UI viewing
+        try:
+            dd_resp = await dd_client.reimport_scan(
+                scan_type=scan.scan_type,
+                product_name=asset.name,
+                engagement_name=f"Automated-{scan.scan_type}",
+                report_bytes=report_text.encode("utf-8"),
+                filename=body.filename,
+            )
+        except DefectDojoError as exc:
+            scan.status = ScanStatus.FAILED.value
+            scan.error_message = str(exc)
+            await record_audit(
+                db,
+                actor_id=actor_id,
+                actor_role=actor_role,
+                action="scan.ingest_failed",
+                resource_type="scan_run",
+                resource_id=scan.id,
+                details={"error": str(exc)},
+            )
+            await db.commit()
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    else:
+        dd_resp = {"test": None, "finding_count": 0}
 
     scan.status = ScanStatus.COMPLETED.value
     scan.defectdojo_test_id = dd_resp.get("test") or dd_resp.get("test_id")
