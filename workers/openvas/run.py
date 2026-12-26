@@ -34,7 +34,11 @@ def execute_openvas(job: dict, progress_cb: Callable[[str], None] | None = None)
     connection = UnixSocketConnection(path=sock_path)
     with Gmp(connection=connection, transform=EtreeCheckCommandTransform()) as gmp:
         gmp.authenticate(gvmd_user, gvmd_password)
-        target_resp = gmp.create_target(name=f"audit-{job['scan_id'][:8]}", hosts=[host])
+        target_resp = gmp.create_target(
+            name=f"audit-{job['scan_id'][:8]}",
+            hosts=[host],
+            port_range="T:1-65535",
+        )
         target_id = target_resp.get("id")
 
         task_resp = gmp.create_task(
