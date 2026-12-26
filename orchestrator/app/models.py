@@ -113,6 +113,7 @@ class ScanRun(Base):
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     defectdojo_test_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     findings_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    report_output: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class Credential(Base):

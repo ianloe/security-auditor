@@ -111,6 +111,10 @@ class ScanOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ScanDetailOut(ScanOut):
+    report_output: str | None = None
+
+
 class ScanIngestRequest(BaseModel):
     status: str
     report_content: str | None = None

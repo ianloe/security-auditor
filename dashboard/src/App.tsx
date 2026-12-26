@@ -34,7 +34,9 @@ interface ScanRow {
   status: string;
   created_at: string;
   findings_count: number | null;
+  defectdojo_test_id: number | null;
   error_message: string | null;
+  report_output?: string | null;
 }
 
 interface OverviewData {
@@ -147,6 +149,7 @@ export default function App() {
   const [providers, setProviders] = useState<AIProviderRow[]>([]);
 
   const [selectedFinding, setSelectedFinding] = useState<FindingRow | null>(null);
+  const [selectedScan, setSelectedScan] = useState<ScanRow | null>(null);
   const [sevFilter, setSevFilter] = useState("all");
   const [toast, setToast] = useState<{ msg: string; isError?: boolean } | null>(null);
 
@@ -300,6 +303,26 @@ export default function App() {
         }),
       });
       setToast({ msg: `Scan queued (${scan.scan_type}, ID: ${scan.id.slice(0, 8)}).` });
+      await refreshAll();
+    } catch (err) {
+      setToast({ msg: String(err), isError: true });
+    }
+  }
+
+  async function handleViewScanResult(scanId: string) {
+    try {
+      const detail = await apiFetch(`/api/v1/scans/${scanId}`);
+      setSelectedScan(detail);
+    } catch (err) {
+      setToast({ msg: String(err), isError: true });
+    }
+  }
+
+  async function handleRemoveScan(scanId: string) {
+    try {
+      await apiFetch(`/api/v1/scans/${scanId}`, { method: "DELETE" });
+      if (selectedScan?.id === scanId) setSelectedScan(null);
+      setToast({ msg: `Scan job ${scanId.slice(0, 8)} removed.` });
       await refreshAll();
     } catch (err) {
       setToast({ msg: String(err), isError: true });
@@ -601,15 +624,42 @@ export default function App() {
               </div>
             </form>
 
+            {selectedScan && (
+              <div className="card" style={{ borderColor: "var(--accent)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+                  <h3 style={{ margin: 0 }}>
+                    Scan Results: <code>{selectedScan.id.slice(0, 8)}</code> ({selectedScan.scan_type})
+                  </h3>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    {selectedScan.defectdojo_test_id && (
+                      <a href={`/defectdojo/test/${selectedScan.defectdojo_test_id}`} target="_blank" rel="noreferrer" className="btn btn-gold" style={{ textDecoration: "none" }}>
+                        Open in DefectDojo
+                      </a>
+                    )}
+                    <button className="btn btn-secondary" onClick={() => setSelectedScan(null)}>Close</button>
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: 16, fontSize: 13, color: "var(--muted)", marginBottom: 10 }}>
+                  <span>Status: <strong style={{ color: "var(--text)" }}>{selectedScan.status}</strong></span>
+                  <span>Findings: <strong style={{ color: "var(--text)" }}>{selectedScan.findings_count ?? 0}</strong></span>
+                  <span>DefectDojo Test ID: <strong style={{ color: "var(--text)" }}>{selectedScan.defectdojo_test_id ?? "-"}</strong></span>
+                </div>
+                {selectedScan.error_message && <div className="toast error">{selectedScan.error_message}</div>}
+                <pre style={{ background: "var(--bg)", padding: 14, borderRadius: 8, border: "1px solid var(--border)", overflowX: "auto", maxHeight: 360, fontSize: 12 }}>
+                  {selectedScan.report_output || "No report output stored yet (scan is still queued/running or produced no output)."}
+                </pre>
+              </div>
+            )}
+
             <div className="card">
               <h3 style={{ marginTop: 0 }}>Scan Runs ({scans.length}) &amp; Active Scopes ({scopes.filter((s) => s.active).length})</h3>
               <table>
                 <thead>
-                  <tr><th>Scan ID</th><th>Scanner</th><th>Status</th><th>Findings</th><th>Created</th><th>Error</th></tr>
+                  <tr><th>Scan ID</th><th>Scanner</th><th>Status</th><th>Findings</th><th>Created</th><th>Error</th><th>Actions</th></tr>
                 </thead>
                 <tbody>
                   {scans.length === 0 ? (
-                    <tr><td colSpan={6} style={{ color: "var(--muted)" }}>No scan runs yet.</td></tr>
+                    <tr><td colSpan={7} style={{ color: "var(--muted)" }}>No scan runs yet.</td></tr>
                   ) : (
                     scans.map((s) => (
                       <tr key={s.id}>
@@ -619,6 +669,12 @@ export default function App() {
                         <td>{s.findings_count ?? "-"}</td>
                         <td>{new Date(s.created_at).toLocaleString()}</td>
                         <td style={{ color: "#fca5a5" }}>{s.error_message || "-"}</td>
+                        <td style={{ display: "flex", gap: 6 }}>
+                          <button className="btn btn-secondary" onClick={() => handleViewScanResult(s.id)}>View Results</button>
+                          <button className="btn btn-danger" onClick={() => handleRemoveScan(s.id)}>
+                            {s.status === "running" ? "Stop" : "Remove"}
+                          </button>
+                        </td>
                       </tr>
                     ))
                   )}

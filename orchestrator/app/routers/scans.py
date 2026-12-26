@@ -20,9 +20,9 @@ from app.models import (
     User,
     UserRole,
 )
-from app.queue import enqueue_scan_job
+from app.queue import enqueue_scan_job, remove_scan_job
 from app.redactor import convert_betterleaks_to_generic_findings, redact_secrets
-from app.schemas import ScanCreate, ScanIngestRequest, ScanOut
+from app.schemas import ScanCreate, ScanDetailOut, ScanIngestRequest, ScanOut
 from app.scope_enforcer import ScopeViolationError, validate_scan_against_scope
 
 router = APIRouter(prefix="/api/v1", tags=["scans"])
@@ -208,6 +208,8 @@ async def ingest_scan_result(
     else:
         report_text = redact_secrets(report_text)
 
+    scan.report_output = report_text[:200000]  # Store redacted scan output for UI viewing
+
     try:
         dd_resp = await dd_client.reimport_scan(
             scan_type=scan.scan_type,
@@ -307,6 +309,56 @@ async def list_scans(
         stmt = stmt.where(Asset.owner_id == actor.id)
     res = await db.execute(stmt.order_by(ScanRun.created_at.desc()))
     return list(res.scalars().all())
+
+
+@router.get("/scans/{scan_id}", response_model=ScanDetailOut)
+async def get_scan_detail(
+    scan_id: str,
+    actor: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    scan = (await db.execute(select(ScanRun).where(ScanRun.id == scan_id))).scalar_one_or_none()
+    if scan is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scan run not found")
+    asset = (await db.execute(select(Asset).where(Asset.id == scan.asset_id))).scalar_one()
+    if actor.role == UserRole.SYSTEM_OWNER.value and asset.owner_id != actor.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cannot view another owner's scan")
+    return scan
+
+
+@router.delete("/scans/{scan_id}", status_code=status.HTTP_200_OK)
+async def delete_scan_job(
+    scan_id: str,
+    actor: User = Depends(require_roles(UserRole.ADMINISTRATOR, UserRole.AUDITOR, UserRole.SYSTEM_OWNER)),
+    db: AsyncSession = Depends(get_db),
+):
+    scan = (await db.execute(select(ScanRun).where(ScanRun.id == scan_id))).scalar_one_or_none()
+    if scan is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scan run not found")
+    asset = (await db.execute(select(Asset).where(Asset.id == scan.asset_id))).scalar_one()
+    if actor.role == UserRole.SYSTEM_OWNER.value and asset.owner_id != actor.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cannot remove another owner's scan")
+
+    removed_from_queue = await remove_scan_job(scan.id, scan.scan_type)
+    if scan.status == ScanStatus.RUNNING.value:
+        scan.status = ScanStatus.STOPPED.value
+        scan.finished_at = datetime.now(timezone.utc)
+        action = "scan.stopped"
+    else:
+        await db.delete(scan)
+        action = "scan.deleted"
+
+    await record_audit(
+        db,
+        actor_id=actor.id,
+        actor_role=actor.role,
+        action=action,
+        resource_type="scan_run",
+        resource_id=scan_id,
+        details={"removed_from_queue": removed_from_queue},
+    )
+    await db.commit()
+    return {"deleted": action == "scan.deleted", "stopped": action == "scan.stopped", "removed_from_queue": removed_from_queue}
 
 
 @router.post("/system/stop")
