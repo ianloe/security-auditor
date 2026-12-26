@@ -411,6 +411,16 @@ services:
     security_opt: [no-new-privileges:true]
 
   # Optional Profile: network-deep (Greenbone Community Edition / OpenVAS)
+  pg-gvm:
+    image: registry.community.greenbone.net/community/pg-gvm:stable@sha256:4f03fb67e8d2fbe142402b5bbf78bda8c89ae5e2b0fa88d6c0a4aa0f72891ad0
+    profiles: ["network-deep"]
+    restart: unless-stopped
+    volumes:
+      - pg_gvm_data:/var/lib/postgresql
+      - psql_socket:/var/run/postgresql
+    networks: [backend]
+    security_opt: [no-new-privileges:true]
+
   ospd-openvas:
     image: registry.community.greenbone.net/community/ospd-openvas:stable@sha256:31a85272abc77521c98451ce6834ed7d2f887e98ff1b26ff3fd94f00d000b169
     profiles: ["network-deep"]
@@ -426,10 +436,15 @@ services:
     image: registry.community.greenbone.net/community/gvmd:stable@sha256:ff520f8bc31a2e27532f2be70d9a2eba1900dcdff922ff0a28b0c00b196078e3
     profiles: ["network-deep"]
     restart: unless-stopped
-    depends_on: [ospd-openvas]
+    depends_on: [ospd-openvas, pg-gvm]
+    environment:
+      USER: ${GVMD_USER:-admin}
+      PASSWORD: ${GVMD_PASSWORD:-admin}
     volumes:
       - gvmd_socket:/run/gvmd
       - gvmd_data:/var/lib/gvm
+      - pg_gvm_data:/var/lib/postgresql
+      - psql_socket:/var/run/postgresql
     networks: [backend]
     security_opt: [no-new-privileges:true]
 
@@ -505,3 +520,5 @@ volumes:
   caddy_config:
   gvmd_socket:
   gvmd_data:
+  pg_gvm_data:
+  psql_socket:
