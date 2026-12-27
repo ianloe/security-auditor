@@ -20,6 +20,7 @@ from app.models import (
     User,
     UserRole,
 )
+from app.prioritisation import DEFAULT_SLA_DAYS, compute_priority_score
 from app.queue import enqueue_scan_job, remove_scan_job
 from app.redactor import convert_betterleaks_to_generic_findings, redact_secrets
 from app.schemas import ScanCreate, ScanDetailOut, ScanIngestRequest, ScanOut
@@ -242,6 +243,12 @@ async def ingest_scan_result(
     scan.defectdojo_test_id = dd_resp.get("test") or dd_resp.get("test_id")
     scan.findings_count = dd_resp.get("finding_count") or dd_resp.get("findings_count") or 0
 
+    if scan.defectdojo_test_id:
+        dd_findings = await dd_client.list_findings_for_test(scan.defectdojo_test_id)
+        if dd_findings:
+            scan.findings_count = len(dd_findings)
+            await sync_defectdojo_findings_to_db(db, dd_findings, asset=asset, scan_type=scan.scan_type, now=now)
+
     # Verification & regression reconciliation when detected_check_keys are provided
     if body.detected_check_keys is not None:
         detected = set(body.detected_check_keys)
@@ -314,6 +321,78 @@ async def list_scans(
         stmt = stmt.where(Asset.owner_id == actor.id)
     res = await db.execute(stmt.order_by(ScanRun.created_at.desc()))
     return list(res.scalars().all())
+
+
+async def sync_defectdojo_findings_to_db(
+    db: AsyncSession,
+    dd_findings: list[dict],
+    *,
+    asset: Asset,
+    scan_type: str,
+    now: datetime,
+) -> int:
+    """Upsert DefectDojo findings into FindingTracking so dashboard and PDF reports stay in sync."""
+    synced = 0
+    for f in dd_findings:
+        if f.get("is_mitigated") or not f.get("active", True):
+            continue
+        dd_id = f.get("id")
+        check_key = str(f.get("hash_code") or f"dd-{dd_id}")[:255]
+        sev = str(f.get("severity") or "info").lower()
+        if sev == "informational":
+            sev = "info"
+        if sev not in DEFAULT_SLA_DAYS:
+            sev = "info"
+
+        title = redact_secrets(str(f.get("title") or "Untitled Finding"))[:512]
+        desc = str(f.get("description") or "").strip()
+        mit = str(f.get("mitigation") or "").strip()
+        evidence_raw = f"{desc}\n\nRemediation:\n{mit}".strip() if mit else desc
+        evidence = redact_secrets(evidence_raw)[:4000] if evidence_raw else None
+
+        existing = (
+            await db.execute(
+                select(FindingTracking).where(
+                    FindingTracking.asset_id == asset.id,
+                    FindingTracking.scan_type == scan_type,
+                    FindingTracking.check_key == check_key,
+                )
+            )
+        ).scalar_one_or_none()
+
+        if existing is None:
+            score, explanation = compute_priority_score(
+                severity=sev,
+                kev_listed=False,
+                epss_score=0.0,
+                asset_criticality=asset.criticality,
+            )
+            sla_days = DEFAULT_SLA_DAYS.get(sev, 90)
+            db.add(
+                FindingTracking(
+                    asset_id=asset.id,
+                    scan_type=scan_type,
+                    check_key=check_key,
+                    title=title,
+                    severity=sev,
+                    status=FindingStatus.NEW.value,
+                    priority_score=score,
+                    priority_explanation=explanation,
+                    evidence=evidence,
+                    defectdojo_finding_id=dd_id,
+                    due_date=now + timedelta(days=sla_days),
+                )
+            )
+            synced += 1
+        else:
+            existing.title = title
+            existing.severity = sev
+            if evidence:
+                existing.evidence = evidence
+            if dd_id:
+                existing.defectdojo_finding_id = dd_id
+            existing.updated_at = now
+    return synced
 
 
 @router.get("/scans/{scan_id}", response_model=ScanDetailOut)

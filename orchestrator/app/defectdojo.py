@@ -100,3 +100,21 @@ class DefectDojoClient:
             detail = _to_plain_text(resp.text)[:400]
             raise DefectDojoError(f"DefectDojo reimport failed ({resp.status_code}): {detail}")
         return resp.json()
+
+    async def list_findings_for_test(self, test_id: int) -> list[dict]:
+        """Fetch findings for a DefectDojo test ID (best-effort, returns [] on error)."""
+        headers = {}
+        if self.api_token:
+            headers["Authorization"] = f"Token {self.api_token}"
+        try:
+            async with httpx.AsyncClient(transport=self.transport, timeout=30.0) as client:
+                resp = await client.get(
+                    f"{self.base_url}/api/v2/findings/",
+                    headers=headers,
+                    params={"test": test_id, "limit": 500},
+                )
+            if resp.status_code == 200:
+                return resp.json().get("results", []) or []
+        except httpx.HTTPError:
+            pass
+        return []

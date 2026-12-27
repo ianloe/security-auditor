@@ -104,9 +104,9 @@ async def test_phase2_scan_to_defectdojo_reimport_and_dedup(
             json={"status": "completed", "report_content": sample_report, "filename": filename},
         )
         assert ing2.status_code == 200
-        assert len(captured_calls) == 2
-        for call in captured_calls:
-            assert call["url"].endswith("/api/v2/reimport-scan/")
+        reimport_calls = [c for c in captured_calls if c["url"].endswith("/api/v2/reimport-scan/")]
+        assert len(reimport_calls) == 2
+        for call in reimport_calls:
             assert expected_parser in call["body"]
             assert "skip_duplicates" in call["body"]
             assert "close_old_findings" in call["body"]
