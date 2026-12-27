@@ -32,6 +32,67 @@ async def test_dashboard_overview_and_never_scanned_coverage(client, seeded_user
 
 
 @pytest.mark.asyncio
+async def test_dashboard_coverage_partial_and_host_compatibility(client, seeded_users, monkeypatch):
+    _, admin_h = seeded_users["admin"]
+    owner_a_u, owner_a_h = seeded_users["owner_a"]
+
+    async def fake_reimport(*args, **kwargs):
+        return {"test_id": 99, "findings_count": 2}
+
+    monkeypatch.setattr("app.defectdojo.DefectDojoClient.reimport_scan", fake_reimport)
+
+    asset = (
+        await client.post(
+            "/api/v1/assets",
+            headers=admin_h,
+            json={"name": "Linux-Host", "target": "10.0.5.150", "owner_id": owner_a_u.id},
+        )
+    ).json()
+    from datetime import datetime, timedelta, timezone
+    future = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
+    sc_resp = await client.post(
+        "/api/v1/scopes",
+        headers=admin_h,
+        json={
+            "asset_id": asset["id"],
+            "owner_id": owner_a_u.id,
+            "auth_reference": "CHG-COV-1",
+            "allowed_scan_types": ["nmap", "nuclei", "lynis"],
+            "expires_at": future,
+        },
+    )
+    assert sc_resp.status_code in (200, 201), sc_resp.text
+    scan_resp = await client.post(
+        "/api/v1/scans",
+        headers=admin_h,
+        json={"asset_id": asset["id"], "scan_type": "nmap"},
+    )
+    assert scan_resp.status_code in (200, 201), scan_resp.text
+    scan = scan_resp.json()
+
+    ing = await client.post(
+        f"/api/v1/scans/{scan['id']}/ingest",
+        headers=admin_h,
+        json={"status": "completed", "report_content": "<nmaprun/>", "filename": "nmap.xml"},
+    )
+    assert ing.status_code == 200, ing.text
+
+    cov = (await client.get("/api/v1/dashboard/coverage", headers=owner_a_h)).json()
+    assert len(cov) == 1
+    row = cov[0]
+    assert row["coverage_state"] == "partial"
+    assert row["completed_tests"] == 1
+    assert row["applicable_tests"] == 3
+    by_type = {t["scan_type"]: t for t in row["tests"]}
+    assert by_type["nmap"]["can_run"] is True
+    assert by_type["nmap"]["status"] == "completed"
+    assert by_type["lynis"]["can_run"] is True
+    assert by_type["lynis"]["status"] == "not_run"
+    assert by_type["prowler"]["can_run"] is False
+    assert by_type["semgrep"]["can_run"] is False
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("report_type", ["executive", "technical", "system_owner", "fix_progress"])
 async def test_a4_pdf_reports_generation_and_hash(client, seeded_users, report_type: str):
     _, admin_h = seeded_users["admin"]

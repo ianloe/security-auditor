@@ -55,12 +55,26 @@ interface OverviewData {
   }>;
 }
 
+interface CoverageTestStatus {
+  scan_type: string;
+  can_run: boolean;
+  compatible: boolean;
+  in_scope: boolean;
+  reason: string | null;
+  status: string;
+  last_run_at: string | null;
+  findings_count: number | null;
+}
+
 interface CoverageRow {
   asset_id: string;
   name: string;
   target: string;
   fragile_mode: string;
   coverage_state: string;
+  completed_tests: number;
+  applicable_tests: number;
+  tests: CoverageTestStatus[];
   last_scan_status: string | null;
   last_scanned_at: string | null;
 }
@@ -818,24 +832,141 @@ export default function App() {
         {tab === "coverage" && (
           <section className="card">
             <h2 style={{ marginTop: 0 }}>Asset Scan Coverage</h2>
-            <p style={{ color: "var(--muted)", fontSize: 13 }}>Unscanned or failed assets are never shown as healthy.</p>
-            <table>
-              <thead>
-                <tr><th>Asset</th><th>Target</th><th>Fragile Mode</th><th>Coverage State</th><th>Last Scan Status</th><th>Last Scanned</th></tr>
-              </thead>
-              <tbody>
-                {coverage.map((c) => (
-                  <tr key={c.asset_id}>
-                    <td><strong>{c.name}</strong></td>
-                    <td><code>{c.target}</code></td>
-                    <td>{c.fragile_mode}</td>
-                    <td><strong style={{ color: c.coverage_state === "scanned" ? "var(--success)" : "var(--gold)" }}>{c.coverage_state}</strong></td>
-                    <td>{c.last_scan_status || "none"}</td>
-                    <td>{c.last_scanned_at ? new Date(c.last_scanned_at).toLocaleString() : "Never"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <p style={{ color: "var(--muted)", fontSize: 13 }}>
+              Shows every applicable test for each asset. Assets are only marked complete when all applicable tests have finished; tests that cannot run on a host are greyed out.
+            </p>
+            <div style={{ display: "grid", gap: 14 }}>
+              {coverage.map((c) => {
+                const stateLabel =
+                  c.coverage_state === "scanned"
+                    ? `Complete (${c.completed_tests}/${c.applicable_tests})`
+                    : c.coverage_state === "partial"
+                      ? `Incomplete (${c.completed_tests}/${c.applicable_tests})`
+                      : c.coverage_state === "never_scanned"
+                        ? `Never Scanned (0/${c.applicable_tests})`
+                        : `Failed / Incomplete (${c.completed_tests}/${c.applicable_tests})`;
+                const stateColor =
+                  c.coverage_state === "scanned"
+                    ? "var(--success)"
+                    : c.coverage_state === "partial"
+                      ? "var(--gold)"
+                      : "#fca5a5";
+                const runnable = (c.tests || []).filter((t) => t.can_run);
+                const disabled = (c.tests || []).filter((t) => !t.can_run);
+
+                return (
+                  <div key={c.asset_id} style={{ padding: 14, borderRadius: 10, background: "var(--bg)", border: "1px solid var(--border)", display: "grid", gap: 10 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                        <strong style={{ fontSize: 15 }}>{c.name}</strong>
+                        <code>{c.target}</code>
+                        <span style={{ fontSize: 11, color: "var(--muted)", padding: "2px 8px", borderRadius: 999, border: "1px solid var(--border)" }}>
+                          {c.fragile_mode}
+                        </span>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 14, fontSize: 12 }}>
+                        <strong style={{ color: stateColor }}>{stateLabel}</strong>
+                        <span style={{ color: "var(--muted)" }}>
+                          Last scan: {c.last_scanned_at ? new Date(c.last_scanned_at).toLocaleString() : "Never"}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div>
+                      <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 6, textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                        Tests that can run on this host ({runnable.length})
+                      </div>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                        {runnable.length === 0 ? (
+                          <span style={{ fontSize: 12, color: "var(--muted)" }}>No eligible tests in scope for this host.</span>
+                        ) : (
+                          runnable.map((t) => {
+                            const meta = SCANNER_CATALOG[t.scan_type];
+                            const isDone = t.status === "completed";
+                            const isActive = t.status === "running" || t.status === "queued";
+                            const isFail = t.status === "failed" || t.status === "stopped";
+                            const bg = isDone
+                              ? "rgba(16,185,129,0.14)"
+                              : isActive
+                                ? "rgba(56,189,248,0.14)"
+                                : isFail
+                                  ? "rgba(239,68,68,0.14)"
+                                  : "rgba(245,158,11,0.08)";
+                            const border = isDone
+                              ? "rgba(16,185,129,0.4)"
+                              : isActive
+                                ? "rgba(56,189,248,0.4)"
+                                : isFail
+                                  ? "rgba(239,68,68,0.4)"
+                                  : "rgba(245,158,11,0.35)";
+                            const fg = isDone ? "#6ee7b7" : isActive ? "#7dd3fc" : isFail ? "#fca5a5" : "#fcd34d";
+                            const statusText = isDone
+                              ? `Ran${t.findings_count !== null ? ` (${t.findings_count})` : ""}`
+                              : t.status === "not_run"
+                                ? "Not run"
+                                : t.status;
+                            return (
+                              <span
+                                key={t.scan_type}
+                                title={`${meta?.title || t.scan_type}: ${meta?.layman || ""}`}
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 6,
+                                  padding: "5px 10px",
+                                  borderRadius: 8,
+                                  fontSize: 12,
+                                  background: bg,
+                                  border: `1px solid ${border}`,
+                                  color: "var(--text)",
+                                }}
+                              >
+                                <strong>{meta?.title || t.scan_type}</strong>
+                                <span style={{ color: fg, fontSize: 11, fontWeight: 600 }}>• {statusText}</span>
+                              </span>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+
+                    {disabled.length > 0 && (
+                      <div>
+                        <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 6, textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                          Not applicable / cannot run on this host ({disabled.length})
+                        </div>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                          {disabled.map((t) => {
+                            const meta = SCANNER_CATALOG[t.scan_type];
+                            return (
+                              <span
+                                key={t.scan_type}
+                                title={t.reason || "Cannot run on this host"}
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 5,
+                                  padding: "4px 8px",
+                                  borderRadius: 6,
+                                  fontSize: 11,
+                                  background: "rgba(148,163,184,0.06)",
+                                  border: "1px solid var(--border)",
+                                  color: "var(--muted)",
+                                  opacity: 0.45,
+                                }}
+                              >
+                                {meta?.title || t.scan_type}
+                                {t.reason ? ` (${t.reason})` : ""}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </section>
         )}
 
