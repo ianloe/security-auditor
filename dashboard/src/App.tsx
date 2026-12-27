@@ -96,12 +96,35 @@ interface AIProviderRow {
   id: string;
   name: string;
   provider_type: string;
+  base_url?: string | null;
   approved_data_class: string;
   enabled: boolean;
   admin_approved: boolean;
   budget_usd: number;
   spent_usd: number;
+  models_cache?: string[] | null;
 }
+
+interface AITaskRouteRow {
+  task_name: string;
+  model_chain: Array<{ provider_id: string; model: string }>;
+  requires_tool_calling: boolean;
+  requires_structured_output: boolean;
+}
+
+const PROVIDER_DEFAULTS: Record<string, { baseUrl: string; dataClass: string; placeholderModels: string }> = {
+  ollama: { baseUrl: "http://ollama:11434/v1", dataClass: "local_only", placeholderModels: "qwen2.5:14b, llama3.1:8b" },
+  vllm: { baseUrl: "http://vllm:8000/v1", dataClass: "local_only", placeholderModels: "Qwen/Qwen2.5-14B-Instruct" },
+  openai: { baseUrl: "https://api.openai.com/v1", dataClass: "redacted", placeholderModels: "gpt-4o, gpt-4o-mini" },
+  anthropic: { baseUrl: "https://api.anthropic.com/v1", dataClass: "redacted", placeholderModels: "claude-3-7-sonnet-latest" },
+  gemini: { baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", dataClass: "redacted", placeholderModels: "gemini-2.5-flash, gemini-2.5-pro" },
+  deepseek: { baseUrl: "https://api.deepseek.com/v1", dataClass: "redacted", placeholderModels: "deepseek-chat, deepseek-reasoner" },
+  openrouter: { baseUrl: "https://openrouter.ai/api/v1", dataClass: "redacted", placeholderModels: "anthropic/claude-3.7-sonnet" },
+  glm: { baseUrl: "https://open.bigmodel.cn/api/paas/v4", dataClass: "redacted", placeholderModels: "glm-4-plus" },
+  kimi: { baseUrl: "https://api.moonshot.cn/v1", dataClass: "redacted", placeholderModels: "moonshot-v1-32k" },
+  agnes_ai: { baseUrl: "https://apihub.agnes-ai.com/v1", dataClass: "redacted", placeholderModels: "agnes-default" },
+  custom: { baseUrl: "", dataClass: "local_only", placeholderModels: "custom-model" },
+};
 
 interface ScannerMeta {
   title: string;
@@ -243,6 +266,27 @@ export default function App() {
   // AI redaction preview
   const [redactInput, setRedactInput] = useState("Host db01.internal.local (10.0.1.5) leaked AKIAIOSFODNN7EXAMPLE");
   const [redactOutput, setRedactOutput] = useState("");
+  const [routes, setRoutes] = useState<AITaskRouteRow[]>([]);
+
+  // Add LLM provider form
+  const [provName, setProvName] = useState("");
+  const [provType, setProvType] = useState("ollama");
+  const [provBaseUrl, setProvBaseUrl] = useState(PROVIDER_DEFAULTS.ollama.baseUrl);
+  const [provApiKey, setProvApiKey] = useState("");
+  const [provModels, setProvModels] = useState(PROVIDER_DEFAULTS.ollama.placeholderModels);
+  const [provDataClass, setProvDataClass] = useState("local_only");
+  const [provRegion, setProvRegion] = useState("local");
+  const [provBudget, setProvBudget] = useState(25);
+  const [provTimeout, setProvTimeout] = useState(60);
+  const [provRpm, setProvRpm] = useState(30);
+
+  // PentAGI LLM route form (task_name = "ai_testing")
+  const [pentagiProviderId, setPentagiProviderId] = useState("");
+  const [pentagiModel, setPentagiModel] = useState("");
+  const [pentagiFallbackProviderId, setPentagiFallbackProviderId] = useState("");
+  const [pentagiFallbackModel, setPentagiFallbackModel] = useState("");
+  const [pentagiToolCalling, setPentagiToolCalling] = useState(true);
+  const [pentagiStructured, setPentagiStructured] = useState(true);
 
   async function apiFetch(path: string, opts: RequestInit = {}) {
     const res = await fetch(path, {
@@ -287,7 +331,31 @@ export default function App() {
       if (ast.length > 0 && !scopeAssetId) setScopeAssetId(ast[0].id);
       if (ast.length > 0 && !scanAssetId) setScanAssetId(ast[0].id);
       if (u.role === "administrator" || u.role === "auditor") {
-        apiFetch("/api/v1/ai/providers").then(setProviders).catch(() => {});
+        apiFetch("/api/v1/ai/providers")
+          .then((list: AIProviderRow[]) => {
+            setProviders(list);
+            if (list.length > 0 && !pentagiProviderId) {
+              setPentagiProviderId(list[0].id);
+              if (list[0].models_cache?.length) setPentagiModel(list[0].models_cache[0]);
+            }
+          })
+          .catch(() => {});
+        apiFetch("/api/v1/ai/routes")
+          .then((rlist: AITaskRouteRow[]) => {
+            setRoutes(rlist);
+            const pentagiRoute = rlist.find((r) => r.task_name === "ai_testing");
+            if (pentagiRoute && pentagiRoute.model_chain.length > 0) {
+              setPentagiProviderId(pentagiRoute.model_chain[0].provider_id);
+              setPentagiModel(pentagiRoute.model_chain[0].model);
+              if (pentagiRoute.model_chain[1]) {
+                setPentagiFallbackProviderId(pentagiRoute.model_chain[1].provider_id);
+                setPentagiFallbackModel(pentagiRoute.model_chain[1].model);
+              }
+              setPentagiToolCalling(pentagiRoute.requires_tool_calling);
+              setPentagiStructured(pentagiRoute.requires_structured_output);
+            }
+          })
+          .catch(() => {});
       }
     } catch (err) {
       setToast({ msg: String(err), isError: true });
@@ -496,6 +564,114 @@ export default function App() {
         body: JSON.stringify({ text: redactInput }),
       });
       setRedactOutput(res.redacted_text);
+    } catch (err) {
+      setToast({ msg: String(err), isError: true });
+    }
+  }
+
+  function handleProviderTypeChange(nextType: string) {
+    setProvType(nextType);
+    const def = PROVIDER_DEFAULTS[nextType] || PROVIDER_DEFAULTS.custom;
+    setProvBaseUrl(def.baseUrl);
+    setProvDataClass(def.dataClass);
+    setProvModels(def.placeholderModels);
+    setProvRegion(def.dataClass === "local_only" ? "local" : "external");
+  }
+
+  async function handleCreateProvider(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      const models = provModels
+        .split(",")
+        .map((m) => m.trim())
+        .filter(Boolean);
+      const created: AIProviderRow = await apiFetch("/api/v1/ai/providers", {
+        method: "POST",
+        body: JSON.stringify({
+          name: provName,
+          provider_type: provType,
+          base_url: provBaseUrl || null,
+          api_key: provApiKey || null,
+          models,
+          approved_data_class: provDataClass,
+          hosting_region: provRegion,
+          budget_usd: Number(provBudget),
+          rate_limit_rpm: Number(provRpm),
+          timeout_sec: Number(provTimeout),
+        }),
+      });
+      setProvName("");
+      setProvApiKey("");
+      if (!pentagiProviderId) {
+        setPentagiProviderId(created.id);
+        if (models.length > 0) setPentagiModel(models[0]);
+      }
+      setToast({
+        msg: created.admin_approved
+          ? `LLM provider "${created.name}" added and enabled.`
+          : `External provider "${created.name}" added (click Approve to enable).`,
+      });
+      await refreshAll();
+    } catch (err) {
+      setToast({ msg: String(err), isError: true });
+    }
+  }
+
+  async function handleApproveProvider(id: string) {
+    try {
+      await apiFetch(`/api/v1/ai/providers/${id}/approve`, { method: "POST" });
+      setToast({ msg: "External LLM provider approved and enabled." });
+      await refreshAll();
+    } catch (err) {
+      setToast({ msg: String(err), isError: true });
+    }
+  }
+
+  async function handleToggleProvider(id: string) {
+    try {
+      const res: AIProviderRow = await apiFetch(`/api/v1/ai/providers/${id}/toggle`, { method: "POST" });
+      setToast({ msg: `Provider "${res.name}" ${res.enabled ? "enabled" : "disabled"}.` });
+      await refreshAll();
+    } catch (err) {
+      setToast({ msg: String(err), isError: true });
+    }
+  }
+
+  async function handleTestProvider(id: string) {
+    try {
+      const res = await apiFetch(`/api/v1/ai/providers/${id}/test`, { method: "POST" });
+      if (res.ok) {
+        setToast({ msg: `Connection OK (${res.models?.length || 0} model(s) discovered).` });
+        await refreshAll();
+      } else {
+        setToast({ msg: `Provider test failed: ${res.detail || "unreachable"}`, isError: true });
+      }
+    } catch (err) {
+      setToast({ msg: String(err), isError: true });
+    }
+  }
+
+  async function handleSavePentagiLLM(e: React.FormEvent) {
+    e.preventDefault();
+    if (!pentagiProviderId || !pentagiModel.trim()) {
+      setToast({ msg: "Select a provider and model for PentAGI.", isError: true });
+      return;
+    }
+    const chain = [{ provider_id: pentagiProviderId, model: pentagiModel.trim() }];
+    if (pentagiFallbackProviderId && pentagiFallbackModel.trim()) {
+      chain.push({ provider_id: pentagiFallbackProviderId, model: pentagiFallbackModel.trim() });
+    }
+    try {
+      await apiFetch("/api/v1/ai/routes/ai_testing", {
+        method: "PUT",
+        body: JSON.stringify({
+          model_chain: chain,
+          requires_tool_calling: pentagiToolCalling,
+          requires_structured_output: pentagiStructured,
+        }),
+      });
+      setToast({ msg: "PentAGI LLM configuration saved." });
+      await refreshAll();
     } catch (err) {
       setToast({ msg: String(err), isError: true });
     }
@@ -1042,28 +1218,190 @@ export default function App() {
         )}
 
         {tab === "ai" && (
-          <section>
-            <div className="card">
-              <h3 style={{ marginTop: 0 }}>Multi-Model AI Gateway (LiteLLM Proxy — Internal Only)</h3>
-              <p style={{ color: "var(--muted)", fontSize: 13 }}>
-                External providers remain disabled until administrator approval. Secrets, PII, IPs, and internal hostnames are redacted before external calls.
+          <section style={{ display: "grid", gap: 16 }}>
+            <form className="card" onSubmit={handleSavePentagiLLM} style={{ display: "grid", gap: 12, borderColor: "var(--accent)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                <div>
+                  <h3 style={{ margin: 0 }}>PentAGI Autonomous Testing — LLM Configuration</h3>
+                  <p style={{ margin: "4px 0 0", color: "var(--muted)", fontSize: 13 }}>
+                    Choose which LLM provider and model PentAGI uses (<code>ai_testing</code> route). Defaults to locally hosted models; external APIs require admin approval and data redaction.
+                  </p>
+                </div>
+                {(() => {
+                  const activeRoute = routes.find((r) => r.task_name === "ai_testing");
+                  const primary = activeRoute?.model_chain?.[0];
+                  const prov = providers.find((p) => p.id === primary?.provider_id);
+                  return primary ? (
+                    <span style={{ fontSize: 12, padding: "4px 10px", borderRadius: 999, background: "rgba(16,185,129,0.16)", color: "#6ee7b7" }}>
+                      Active: {prov?.name || primary.provider_id.slice(0, 8)} / {primary.model}
+                    </span>
+                  ) : (
+                    <span style={{ fontSize: 12, padding: "4px 10px", borderRadius: 999, background: "rgba(245,158,11,0.16)", color: "#fcd34d" }}>
+                      Not configured yet
+                    </span>
+                  );
+                })()}
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                <div style={{ display: "grid", gap: 6 }}>
+                  <label style={{ fontSize: 12, color: "var(--muted)" }}>Primary LLM Provider</label>
+                  <select
+                    value={pentagiProviderId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setPentagiProviderId(id);
+                      const p = providers.find((x) => x.id === id);
+                      if (p?.models_cache?.length) setPentagiModel(p.models_cache[0]);
+                    }}
+                    required
+                  >
+                    <option value="">-- Select Provider --</option>
+                    {providers.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.provider_type} — {p.approved_data_class}{p.enabled ? "" : ", disabled"})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div style={{ display: "grid", gap: 6 }}>
+                  <label style={{ fontSize: 12, color: "var(--muted)" }}>Primary Model Name</label>
+                  <input
+                    list="pentagi-primary-models"
+                    placeholder="e.g. qwen2.5:14b or gpt-4o"
+                    value={pentagiModel}
+                    onChange={(e) => setPentagiModel(e.target.value)}
+                    required
+                  />
+                  <datalist id="pentagi-primary-models">
+                    {(providers.find((p) => p.id === pentagiProviderId)?.models_cache || []).map((m) => (
+                      <option key={m} value={m} />
+                    ))}
+                  </datalist>
+                </div>
+
+                <div style={{ display: "grid", gap: 6 }}>
+                  <label style={{ fontSize: 12, color: "var(--muted)" }}>Fallback Provider (optional)</label>
+                  <select
+                    value={pentagiFallbackProviderId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setPentagiFallbackProviderId(id);
+                      const p = providers.find((x) => x.id === id);
+                      if (p?.models_cache?.length) setPentagiFallbackModel(p.models_cache[0]);
+                    }}
+                  >
+                    <option value="">-- None --</option>
+                    {providers.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.provider_type} — {p.approved_data_class})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div style={{ display: "grid", gap: 6 }}>
+                  <label style={{ fontSize: 12, color: "var(--muted)" }}>Fallback Model (optional)</label>
+                  <input
+                    list="pentagi-fallback-models"
+                    placeholder="Optional fallback model"
+                    value={pentagiFallbackModel}
+                    onChange={(e) => setPentagiFallbackModel(e.target.value)}
+                  />
+                  <datalist id="pentagi-fallback-models">
+                    {(providers.find((p) => p.id === pentagiFallbackProviderId)?.models_cache || []).map((m) => (
+                      <option key={m} value={m} />
+                    ))}
+                  </datalist>
+                </div>
+              </div>
+
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
+                <div style={{ display: "flex", gap: 16, fontSize: 12 }}>
+                  <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <input type="checkbox" style={{ width: "auto" }} checked={pentagiToolCalling} onChange={(e) => setPentagiToolCalling(e.target.checked)} />
+                    Requires Tool Calling
+                  </label>
+                  <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <input type="checkbox" style={{ width: "auto" }} checked={pentagiStructured} onChange={(e) => setPentagiStructured(e.target.checked)} />
+                    Requires Structured Output
+                  </label>
+                </div>
+                <button type="submit" className="btn btn-gold">Save PentAGI LLM Config</button>
+              </div>
+            </form>
+
+            <form className="card" onSubmit={handleCreateProvider} style={{ display: "grid", gap: 12 }}>
+              <h3 style={{ margin: 0 }}>Add LLM Provider</h3>
+              <p style={{ margin: 0, color: "var(--muted)", fontSize: 13 }}>
+                API keys are encrypted at rest and never displayed again after saving. External providers stay disabled until approved by an administrator.
               </p>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
+                <input placeholder="Display Name (e.g. Local Ollama)" value={provName} onChange={(e) => setProvName(e.target.value)} required />
+                <select value={provType} onChange={(e) => handleProviderTypeChange(e.target.value)}>
+                  <option value="ollama">Ollama (Local)</option>
+                  <option value="vllm">vLLM (Local)</option>
+                  <option value="openai">OpenAI</option>
+                  <option value="anthropic">Anthropic</option>
+                  <option value="gemini">Google Gemini</option>
+                  <option value="deepseek">DeepSeek</option>
+                  <option value="openrouter">OpenRouter</option>
+                  <option value="glm">GLM (Z.ai)</option>
+                  <option value="kimi">Kimi (Moonshot AI)</option>
+                  <option value="agnes_ai">Agnes AI</option>
+                  <option value="custom">Custom OpenAI/Anthropic-compatible</option>
+                </select>
+                <select value={provDataClass} onChange={(e) => setProvDataClass(e.target.value)}>
+                  <option value="local_only">Data Class: Local Only</option>
+                  <option value="redacted">Data Class: Redacted External</option>
+                  <option value="approved_external">Data Class: Approved External</option>
+                </select>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: 10 }}>
+                <input placeholder="Base URL (e.g. http://ollama:11434/v1)" value={provBaseUrl} onChange={(e) => setProvBaseUrl(e.target.value)} />
+                <input type="password" placeholder="API Key (optional for local Ollama/vLLM)" value={provApiKey} onChange={(e) => setProvApiKey(e.target.value)} />
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr 1fr", gap: 10 }}>
+                <input placeholder="Models (comma-separated)" value={provModels} onChange={(e) => setProvModels(e.target.value)} />
+                <input type="number" min={0} step="1" value={provBudget} onChange={(e) => setProvBudget(Number(e.target.value))} title="Monthly Budget (USD)" placeholder="Budget USD" />
+                <input type="number" min={1} max={1000} value={provRpm} onChange={(e) => setProvRpm(Number(e.target.value))} title="Rate Limit (RPM)" placeholder="RPM" />
+                <input type="number" min={5} max={300} value={provTimeout} onChange={(e) => setProvTimeout(Number(e.target.value))} title="Timeout (sec)" placeholder="Timeout (s)" />
+              </div>
+              <div>
+                <button type="submit" className="btn">Add LLM Provider</button>
+              </div>
+            </form>
+
+            <div className="card">
+              <h3 style={{ marginTop: 0 }}>Configured LLM Providers (LiteLLM Proxy — Internal Only)</h3>
               <table>
                 <thead>
-                  <tr><th>Provider</th><th>Type</th><th>Data Class</th><th>Approved</th><th>Enabled</th><th>Spend / Budget (USD)</th></tr>
+                  <tr><th>Provider</th><th>Type</th><th>Models</th><th>Data Class</th><th>Approved</th><th>Enabled</th><th>Spend / Budget</th><th>Actions</th></tr>
                 </thead>
                 <tbody>
                   {providers.length === 0 ? (
-                    <tr><td colSpan={6} style={{ color: "var(--muted)" }}>No AI providers configured yet (use <code>/api/v1/ai/providers</code>).</td></tr>
+                    <tr><td colSpan={8} style={{ color: "var(--muted)" }}>No LLM providers configured yet. Add one above (e.g. Local Ollama or OpenAI).</td></tr>
                   ) : (
                     providers.map((p) => (
                       <tr key={p.id}>
-                        <td><strong>{p.name}</strong></td>
+                        <td>
+                          <strong>{p.name}</strong>
+                          {p.base_url && <div style={{ fontSize: 11, color: "var(--muted)" }}><code>{p.base_url}</code></div>}
+                        </td>
                         <td>{p.provider_type}</td>
+                        <td style={{ fontSize: 12 }}>{(p.models_cache || []).join(", ") || "-"}</td>
                         <td>{p.approved_data_class}</td>
                         <td>{p.admin_approved ? "Yes" : "No"}</td>
                         <td>{p.enabled ? "Yes" : "No"}</td>
                         <td>${p.spent_usd.toFixed(2)} / ${p.budget_usd.toFixed(2)}</td>
+                        <td style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                          {!p.admin_approved && (
+                            <button type="button" className="btn btn-gold" onClick={() => handleApproveProvider(p.id)}>Approve</button>
+                          )}
+                          <button type="button" className="btn btn-secondary" onClick={() => handleToggleProvider(p.id)}>
+                            {p.enabled ? "Disable" : "Enable"}
+                          </button>
+                          <button type="button" className="btn btn-secondary" onClick={() => handleTestProvider(p.id)}>Test</button>
+                        </td>
                       </tr>
                     ))
                   )}

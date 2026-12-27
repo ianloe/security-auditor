@@ -1,3 +1,4 @@
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -14,7 +15,7 @@ from app.audit import record_audit
 from app.database import get_db
 from app.deps import get_current_user, require_roles
 from app.models import AIProvider, AITaskRoute, AIUsageLog, User, UserRole
-from app.security import encrypt_secret
+from app.security import decrypt_secret, encrypt_secret
 
 router = APIRouter(prefix="/api/v1/ai", tags=["ai-gateway"])
 
@@ -150,6 +151,93 @@ async def list_ai_providers(
 ):
     res = await db.execute(select(AIProvider).order_by(AIProvider.created_at.desc()))
     return list(res.scalars().all())
+
+
+@router.post("/providers/{provider_id}/toggle", response_model=AIProviderOut)
+async def toggle_ai_provider(
+    provider_id: str,
+    admin: User = Depends(require_roles(UserRole.ADMINISTRATOR)),
+    db: AsyncSession = Depends(get_db),
+):
+    provider = (await db.execute(select(AIProvider).where(AIProvider.id == provider_id))).scalar_one_or_none()
+    if provider is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
+    if not provider.enabled and not provider.admin_approved:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="External provider must be approved by an administrator before enabling.",
+        )
+    provider.enabled = not provider.enabled
+    await record_audit(
+        db,
+        actor_id=admin.id,
+        actor_role=admin.role,
+        action="ai_provider.toggled",
+        resource_type="ai_provider",
+        resource_id=provider.id,
+        details={"enabled": provider.enabled},
+    )
+    await db.commit()
+    await db.refresh(provider)
+    return provider
+
+
+@router.post("/providers/{provider_id}/test")
+async def test_ai_provider(
+    provider_id: str,
+    _admin: User = Depends(require_roles(UserRole.ADMINISTRATOR)),
+    db: AsyncSession = Depends(get_db),
+):
+    provider = (await db.execute(select(AIProvider).where(AIProvider.id == provider_id))).scalar_one_or_none()
+    if provider is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
+    base = (provider.base_url or DEFAULT_PROVIDER_BASE_URLS.get(provider.provider_type) or "").rstrip("/")
+    if not base:
+        return {"ok": False, "detail": "No base URL configured for this provider.", "models": provider.models_cache or []}
+
+    headers: dict[str, str] = {}
+    if provider.api_key_enc:
+        try:
+            api_key = decrypt_secret(provider.api_key_enc)
+            if provider.provider_type == "anthropic":
+                headers["x-api-key"] = api_key
+            else:
+                headers["Authorization"] = f"Bearer {api_key}"
+        except Exception:
+            pass
+
+    models_url = f"{base}/models"
+    try:
+        async with httpx.AsyncClient(timeout=float(min(provider.timeout_sec, 10))) as client:
+            resp = await client.get(models_url, headers=headers)
+        if resp.status_code < 400:
+            data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+            raw_models = data.get("data", []) if isinstance(data, dict) else []
+            fetched = [m.get("id") for m in raw_models if isinstance(m, dict) and m.get("id")]
+            if fetched:
+                provider.models_cache = fetched[:100]
+                await db.commit()
+            return {"ok": True, "status_code": resp.status_code, "models": provider.models_cache or []}
+        return {"ok": False, "status_code": resp.status_code, "detail": f"HTTP {resp.status_code} from {models_url}"}
+    except httpx.HTTPError as exc:
+        return {"ok": False, "detail": f"Connection failed: {exc}"}
+
+
+@router.get("/routes")
+async def list_task_routes(
+    _actor: User = Depends(require_roles(UserRole.ADMINISTRATOR, UserRole.AUDITOR)),
+    db: AsyncSession = Depends(get_db),
+):
+    res = await db.execute(select(AITaskRoute).order_by(AITaskRoute.task_name.asc()))
+    return [
+        {
+            "task_name": r.task_name,
+            "model_chain": r.model_chain,
+            "requires_tool_calling": r.requires_tool_calling,
+            "requires_structured_output": r.requires_structured_output,
+        }
+        for r in res.scalars().all()
+    ]
 
 
 @router.put("/routes/{task_name}")
