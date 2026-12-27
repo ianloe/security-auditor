@@ -1,6 +1,6 @@
 <div align="center">
   <img src="docs/assets/logo.jpg" alt="Internal Security Auditor Logo" width="220" />
-  <h1>Internal Security Auditor</h1>
+  <h1>Tactics Solutions Internal Security Auditor</h1>
   <p>
     Self-hosted, scope-enforced security auditing, vulnerability management, and AI-assisted verification platform for internal systems.
   </p>
@@ -18,7 +18,7 @@ The **Internal Security Auditor** orchestrates maintained open-source security s
 - **System of Record (`DefectDojo v3.6.100`)**: Findings, deduplication (`reimport-scan`), status, SLAs, risk acceptance, and history backed by PostgreSQL.
 - **Orchestrator (`Python + FastAPI`)**: Manages assets, scope, schedules, scan runs, RBAC (local + TOTP MFA and OIDC), encrypted credentials, append-only hash-chained audit logs, and A4 PDF report generation.
 - **Scanner Workers (Redis-queued, non-privileged, no Docker socket)**: One isolated container per scanner with post-DNS IP verification.
-- **Dashboard (`React + TypeScript`)**: Overview, asset coverage, finding drill-downs, single-finding **Re-test**, PDF exports, and AI provider administration.
+- **Dashboard (`React + TypeScript`)**: Manager-readable Overview, Scans & Scope with plain-English test descriptions and live streaming output, per-test Asset Coverage (with host-inapplicable tests greyed out), Findings & Fixes (showing asset, severity, and single-finding **Re-test**), A4 PDF exports (Executive, Technical, System Owner, Fix Progress), and **AI Gateway & PentAGI** LLM configuration.
 - **Multi-Model AI Gateway (`LiteLLM Proxy`)**: Internal-only gateway with encrypted keys, USD budgets, capability checks, pre-call PII/secret/IP/hostname redaction, and strict data-class fallback rules.
 - **AI-Assisted Testing (`PentAGI`)**: Deployed on a separate disposable VM with host-level `iptables` (`DOCKER-USER`) scope enforcement, local Ollama default, human approval per run, stop button, full command log, and `"AI-reported, unverified"` DefectDojo import.
 
@@ -52,6 +52,15 @@ chmod +x scripts/setup.sh scripts/sbom_scan.sh scripts/backup_restore.sh
 - **Dashboard:** `https://localhost/`
 - **DefectDojo:** `https://localhost/defectdojo/`
 - **API Docs:** `https://localhost/docs`
+
+### Lynis SSH Setup (Linux Host Hardening)
+`worker-lynis` mounts `./secrets/lynis_ssh_key` (gitignored) read-only at `/run/secrets/lynis_ssh_key` and connects as `lynis-audit`:
+```bash
+mkdir -p secrets
+ssh-keygen -t ed25519 -f secrets/lynis_ssh_key -N "" -C "lynis-audit@security-auditor"
+chmod 600 secrets/lynis_ssh_key
+```
+Install `lynis` and add `secrets/lynis_ssh_key.pub` to `/home/lynis-audit/.ssh/authorized_keys` on each target Linux host.
 
 ### Optional Profiles & Operations
 
