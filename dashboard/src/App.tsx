@@ -248,6 +248,16 @@ export default function App() {
   const [sevFilter, setSevFilter] = useState("all");
   const [toast, setToast] = useState<{ msg: string; isError?: boolean } | null>(null);
 
+  useEffect(() => {
+    setToast(null);
+  }, [tab]);
+
+  useEffect(() => {
+    if (!toast || toast.isError) return;
+    const t = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
   // Forms for Scans & Scope
   const [assetName, setAssetName] = useState("");
   const [assetTarget, setAssetTarget] = useState("");
@@ -765,7 +775,19 @@ export default function App() {
           </div>
         </div>
 
-        {toast && <div className={`toast ${toast.isError ? "error" : ""}`}>{toast.msg}</div>}
+        {toast && (
+          <div className={`toast ${toast.isError ? "error" : ""}`} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+            <span>{toast.msg}</span>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              aria-label="Dismiss message"
+              style={{ background: "transparent", border: "none", color: "inherit", cursor: "pointer", fontSize: 16, lineHeight: 1, padding: "0 4px" }}
+            >
+              ×
+            </button>
+          </div>
+        )}
 
         {tab === "overview" && overview && (
           <section>
