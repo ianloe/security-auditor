@@ -246,6 +246,7 @@ export default function App() {
   const [selectedFinding, setSelectedFinding] = useState<FindingRow | null>(null);
   const [selectedScan, setSelectedScan] = useState<ScanRow | null>(null);
   const [sevFilter, setSevFilter] = useState("all");
+  const [assetFilter, setAssetFilter] = useState("all");
   const [toast, setToast] = useState<{ msg: string; isError?: boolean } | null>(null);
 
   useEffect(() => {
@@ -716,7 +717,12 @@ export default function App() {
     );
   }
 
-  const visibleFindings = sevFilter === "all" ? findings : findings.filter((f) => f.severity.toLowerCase() === sevFilter);
+  const assetById = new Map(assets.map((a) => [a.id, a]));
+  const visibleFindings = findings.filter((f) => {
+    if (sevFilter !== "all" && f.severity.toLowerCase() !== sevFilter) return false;
+    if (assetFilter !== "all" && f.asset_id !== assetFilter) return false;
+    return true;
+  });
 
   return (
     <div className="layout">
@@ -1176,6 +1182,21 @@ export default function App() {
                   <h3 style={{ margin: 0 }}>{selectedFinding.title} <SeverityPill severity={selectedFinding.severity} /></h3>
                   <button className="btn btn-secondary" onClick={() => setSelectedFinding(null)}>Close</button>
                 </div>
+                <p style={{ marginBottom: 6 }}>
+                  <strong>Asset:</strong>{" "}
+                  {(() => {
+                    const a = assetById.get(selectedFinding.asset_id);
+                    return a ? (
+                      <>
+                        {a.name} (<code>{a.target}</code>)
+                      </>
+                    ) : (
+                      <code>{selectedFinding.asset_id}</code>
+                    );
+                  })()}
+                  {" · "}
+                  <strong>Test:</strong> {SCANNER_CATALOG[selectedFinding.scan_type]?.title || selectedFinding.scan_type} (<code>{selectedFinding.scan_type}</code>)
+                </p>
                 <p><strong>Why it matters (Priority {selectedFinding.priority_score}):</strong> {selectedFinding.priority_explanation}</p>
                 <p><strong>Redacted Evidence:</strong> <code>{selectedFinding.evidence || "N/A"}</code></p>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -1187,35 +1208,57 @@ export default function App() {
             )}
 
             <div className="card">
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, flexWrap: "wrap", gap: 10 }}>
                 <h2 style={{ margin: 0 }}>Findings ({visibleFindings.length})</h2>
-                <select style={{ width: 180 }} value={sevFilter} onChange={(e) => setSevFilter(e.target.value)}>
-                  <option value="all">All Severities</option>
-                  <option value="critical">Critical</option>
-                  <option value="high">High</option>
-                  <option value="medium">Medium</option>
-                  <option value="low">Low</option>
-                </select>
+                <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                  <select style={{ width: 220 }} value={assetFilter} onChange={(e) => setAssetFilter(e.target.value)}>
+                    <option value="all">All Assets</option>
+                    {assets.map((a) => (
+                      <option key={a.id} value={a.id}>{a.name} ({a.target})</option>
+                    ))}
+                  </select>
+                  <select style={{ width: 180 }} value={sevFilter} onChange={(e) => setSevFilter(e.target.value)}>
+                    <option value="all">All Severities</option>
+                    <option value="critical">Critical</option>
+                    <option value="high">High</option>
+                    <option value="medium">Medium</option>
+                    <option value="low">Low</option>
+                    <option value="info">Info</option>
+                  </select>
+                </div>
               </div>
               <table>
                 <thead>
-                  <tr><th>Title</th><th>Tool</th><th>Severity</th><th>Status</th><th>Priority</th><th>Action</th></tr>
+                  <tr><th>Title</th><th>Asset</th><th>Tool</th><th>Severity</th><th>Status</th><th>Priority</th><th>Action</th></tr>
                 </thead>
                 <tbody>
-                  {visibleFindings.map((f) => (
-                    <tr key={f.id}>
-                      <td>
-                        <button onClick={() => setSelectedFinding(f)} style={{ background: "none", border: "none", color: "var(--accent)", cursor: "pointer", padding: 0, textAlign: "left" }}>
-                          {f.title}
-                        </button>
-                      </td>
-                      <td>{f.scan_type}</td>
-                      <td><SeverityPill severity={f.severity} /></td>
-                      <td>{f.status}{f.is_regression ? " (REGRESSION)" : ""}</td>
-                      <td>{f.priority_score}</td>
-                      <td><button className="btn btn-secondary" onClick={() => triggerRetest(f.id)}>Re-test</button></td>
-                    </tr>
-                  ))}
+                  {visibleFindings.map((f) => {
+                    const asset = assetById.get(f.asset_id);
+                    return (
+                      <tr key={f.id}>
+                        <td>
+                          <button onClick={() => setSelectedFinding(f)} style={{ background: "none", border: "none", color: "var(--accent)", cursor: "pointer", padding: 0, textAlign: "left" }}>
+                            {f.title}
+                          </button>
+                        </td>
+                        <td>
+                          {asset ? (
+                            <>
+                              <strong>{asset.name}</strong>
+                              <div style={{ fontSize: 11, color: "var(--muted)" }}><code>{asset.target}</code></div>
+                            </>
+                          ) : (
+                            <code>{f.asset_id.slice(0, 8)}</code>
+                          )}
+                        </td>
+                        <td>{f.scan_type}</td>
+                        <td><SeverityPill severity={f.severity} /></td>
+                        <td>{f.status}{f.is_regression ? " (REGRESSION)" : ""}</td>
+                        <td>{f.priority_score}</td>
+                        <td><button className="btn btn-secondary" onClick={() => triggerRetest(f.id)}>Re-test</button></td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
