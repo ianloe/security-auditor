@@ -1,6 +1,5 @@
 <div align="center">
-  <img src="docs/assets/logo.jpg" alt="Internal Security Auditor Logo" width="220" />
-  <h1>Tactics Solutions Internal Security Auditor</h1>
+  <img src="docs/assets/banner.jpg" alt="Tactics Solutions Internal Security Auditor Banner" width="820" />
   <p>
     Self-hosted, scope-enforced security auditing, vulnerability management, and AI-assisted verification platform for internal systems.
   </p>
